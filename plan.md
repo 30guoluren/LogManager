@@ -1,0 +1,286 @@
+# LogManager 项目计划
+
+## 项目定位
+
+开发一个基于 C++/Qt 的跨平台日志管理与分析工具。项目使用 spdlog 实现日志记录，支持日志解析、搜索、过滤、实时监控和数据索引，最终形成一个适合展示在简历中的完整项目。
+
+暂定项目名称：`LogManager`
+
+## 技术选型
+
+- C++17
+- Qt 6（Widgets）
+- spdlog
+- CMake
+- SQLite（sqlite3 C API，经 vcpkg 引入）
+- Git
+- GoogleTest（测试阶段加入）
+- MinGW（Qt 官方 Windows 安装包自带工具链）
+- vcpkg（第三方依赖统一管理：spdlog、sqlite3、googletest）
+
+## 决策清单（已定，不得擅改）
+
+以下选型已确定，codex 实现时必须遵守；若认为某项确实不合理，先说明理由并征得确认，不得擅自替换：
+
+| 项目 | 决策 | 说明 |
+|---|---|---|
+| 编译器 | MinGW（Qt 官方安装包自带） | 不使用 MSVC |
+| 第三方依赖 | vcpkg 统一管理 | spdlog、sqlite3、gtest 全部经 vcpkg 引入，版本写进 `vcpkg.json` 锁住；注意 vcpkg 里 GoogleTest 的端口名是 `gtest`（不是 `googletest`） |
+| Qt 本体 | Qt 官方 Windows 离线安装包，Qt 6.x + MinGW 版本 | 不经 vcpkg 装 Qt |
+| UI 框架 | Qt Widgets | 明确不用 QML |
+| SQLite 绑定 | sqlite3 C API（vcpkg `sqlite3`） | 不用 QtSql 的 SQLite 驱动，便于测试与跨模块复用 |
+| 实时监控机制 | Windows 用 ReadDirectoryChangesW 封装，接口层预留 QFileSystemWatcher 实现 | 跨平台接口 `FileWatcher`，本地默认实现轮询兜底 |
+| 编码 | 内部统一 UTF-8；导入支持 BOM 检测 + GBK 转码 | Windows 中文环境必踩坑，提前定死 |
+
+## 全局纪律（每个任务都遵守）
+
+1. **一个功能一个 commit**，commit message 用 `feat(parser): ...` / `fix(reader): ...` / `test: ...` 前缀规范。
+2. **构建始终绿色**：提交前 `cmake --build` 通过且无新增警告。
+3. **计划未指定的实现细节，先问再做**，不要自行选型。
+4. 每完成一个阶段，先对照该阶段"验收项"逐条验证，全部打勾才算完成。
+
+## 第一阶段：初始化项目 + 最小可用版本
+
+### 1.1 先定项目结构（写代码前完成）
+
+```text
+LogManager/
+├── CMakeLists.txt
+├── vcpkg.json          # spdlog / sqlite3 / googletest 版本锁定
+├── README.md
+├── include/
+│   ├── logger/
+│   ├── parser/
+│   ├── storage/
+│   └── core/
+├── src/
+│   ├── logger/
+│   ├── parser/
+│   ├── storage/
+│   └── core/
+├── app/
+│   └── main.cpp
+├── ui/
+│   ├── MainWindow.ui
+│   ├── MainWindow.cpp
+│   └── MainWindow.h
+├── tools/
+│   └── gen_logs/       # 样例日志生成器（第八阶段测试用）
+├── testdata/
+│   ├── sample.log      # 手工准备的小样例
+│   └── malformed.log  # 故意写坏的行，测容错
+├── tests/
+└── third_party/
+```
+
+核心模块：
+
+- `Logger`：基于 spdlog 生成日志
+- `LogParser`：解析日志文件
+- `LogRecord`：表示单条日志
+- `LogReader`：读取和实时跟踪日志文件
+- `LogFilter`：过滤日志
+- `LogStorage`：负责文件或 SQLite 存储
+- `MainWindow`：Qt 主界面
+
+### 1.2 实现最小可用流程
+
+目标：打开日志文件、解析日志、显示日志、搜索日志。
+
+功能：
+
+- 打开本地日志文件
+- 显示日志内容
+- 支持关键字搜索
+- 按日志等级过滤
+- 显示时间、等级、模块和消息
+- 使用 CMake + vcpkg 构建项目
+- 同时引入 GoogleTest，为 Parser 写 2~3 个基础用例（测试不能只放在最后）
+
+验收项：
+
+- [ ] `cmake -B build` + `cmake --build build` 成功且无警告
+- [ ] 打开 `testdata/sample.log`，表格完整显示全部行
+- [ ] 搜索 "error" 后表格只剩匹配行；清空搜索恢复全部
+- [ ] 等级过滤选 WARN 后只显示 WARN 及以上
+- [ ] `ctest` 下 Parser 用例全部通过
+- [ ] 每个功能单独一个 commit，git log 整洁
+
+## 第二阶段：实现日志记录模块
+
+使用 spdlog 实现：
+
+- 控制台日志
+- 文件日志
+- 滚动日志
+- 异步日志
+- 日志等级
+- 自定义日志格式
+- 多线程安全写入
+
+日志格式示例：
+
+```text
+2026-12-11 15:30:22 [INFO] [Network] Connected successfully
+```
+
+错误处理约定：
+
+- 解析失败/格式错误的行：**跳过并计入统计**，不中断整个文件读取
+- 空文件：显示"0 条记录"，不崩溃
+- 二进制文件：检测到 NUL 字节等特征直接拒绝，给出明确提示
+
+验收项：
+
+- [ ] 用 LogManager 自带的 Logger 生成一份日志，再用 LogParser 解析，往返一致
+- [ ] 多线程（≥4 线程 × 1 万条）写入滚动日志无丢失、无损坏
+- [ ] 上述三种异常输入均有测试覆盖
+
+## 第三阶段：实现日志解析
+
+第一步支持以下格式：
+
+```text
+时间 [等级] [模块] 消息
+```
+
+后续增加：
+
+- JSON 日志
+- CSV 日志
+- 自定义正则表达式格式
+- 多文件导入
+- 编码处理（BOM 检测 + GBK 转 UTF-8）
+- 格式错误提示（结合第二阶段错误处理约定）
+
+验收项：
+
+- [ ] 上述每种格式各有一个解析测试，全部通过
+- [ ] 混入 10% malformed 行时，正常行零丢失，坏行计入错误统计
+- [ ] 1GB 样例文件（`tools/gen_logs` 生成）解析耗时 < 30s（记录实测值）
+
+## 第四阶段：实现 Qt 界面
+
+主界面包含：
+
+- 文件打开按钮
+- 日志表格
+- 搜索框
+- 等级筛选下拉框
+- 模块筛选框
+- 自动刷新按钮
+- 日志统计区域
+- 状态栏
+
+日志表格使用 `QTableView + QAbstractTableModel`（懒加载/索引化取数，避免把全量日志灌进内存）。
+
+性能基线：100 万行日志下，滚动、搜索、过滤均无明显卡顿（帧率主观无掉帧即可，记录操作耗时）。
+
+## 第五阶段：加入 SQLite 索引
+
+日志表设计：
+
+```text
+logs
+├── id
+├── timestamp          -- 建索引 idx_timestamp
+├── level              -- 建索引 idx_level
+├── module
+├── message
+└── source_file
+```
+
+支持：
+
+- 分页加载
+- 按时间查询
+- 按等级查询
+- 模糊搜索
+- 全文检索：**FTS5 虚拟表**（`logs_fts`，对 message 建全文索引；LIKE 只作为无 FTS 时的兜底）
+- 多文件统一查询
+- 日志归档：按时间范围导出/清理旧日志（对应简历描述的"日志归档"）
+
+验收项：
+
+- [ ] 100 万行导入 SQLite 耗时可接受（记录基线）
+- [ ] 全文检索 "exception" 返回结果与 FTS5 匹配，耗时 < 1s
+- [ ] 归档导出后可再导入，数据无损
+
+## 第六阶段：实现实时日志监控
+
+实现类似 `tail -f` 的功能：
+
+- 监控文件新增内容（按决策清单：ReadDirectoryChangesW 封装 `FileWatcher`，轮询兜底）
+- 自动解析新增日志
+- 自动滚动到底部（用户上翻时暂停跟随，到底部自动恢复）
+- 文件被清空后重新读取
+- 文件被替换后重新打开（按 inode/句柄变化判断）
+- 超大文件分段读取
+
+重点展示 C++ 文件 IO、多线程和 Qt 事件处理能力。
+
+验收项：
+
+- [ ] `spdlog` 滚动日志写入时 UI 实时追加，延迟 < 1s
+- [ ] 运行中截断/删除文件，监控不崩溃、不丢后续内容
+- [ ] 用户上翻查看时不强行拉回底部
+
+## 第七阶段：测试和性能优化
+
+测试内容：
+
+- 大文件加载速度（用 `tools/gen_logs` 生成 100MB/1GB 样例）
+- 多线程写入安全性
+- 日志过滤性能
+- SQLite 查询速度（FTS5 vs LIKE 对比数据）
+- 文件变化检测
+- 异常日志格式处理
+- 内存占用（1GB 文件下记录峰值内存）
+
+工具：
+
+- GoogleTest
+- AddressSanitizer（CI 中用 Ubuntu + clang 跑；Windows/MinGW 本地只做普通构建）
+- clang-tidy
+- GitHub Actions（Ubuntu 侧安装 Qt 6 用官方 apt repo，Windows 侧用 Qt 官方提供包 + MinGW）
+
+## 第八阶段：完善项目文档
+
+补充以下内容：
+
+- README 项目介绍
+- 功能截图
+- 项目架构图
+- 编译说明（明确 vcpkg + MinGW 步骤，新人可照做）
+- 使用说明
+- 性能测试数据（各阶段记录的实测值汇总）
+- 设计取舍说明（为什么选 C API 而非 QtSql、为什么用 FTS5 等）
+- MIT 或 Apache-2.0 许可证
+
+## 推荐开发顺序
+
+```text
+项目结构 + CMake/vcpkg 骨架
+    ↓
+命令行日志库（spdlog 模块）
+    ↓
+日志文件读取 + 解析（含 GoogleTest 基础用例）
+    ↓
+Qt 表格显示
+    ↓
+搜索和过滤
+    ↓
+实时监控
+    ↓
+SQLite 索引 + 归档（FTS5）
+    ↓
+测试、优化和文档
+```
+
+## 简历项目描述
+
+基于 C++/Qt 开发跨平台日志管理工具，集成 spdlog 实现异步日志记录，支持多格式日志解析、实时文件跟踪、条件过滤、全文检索（SQLite FTS5）、日志归档及 SQLite 索引。
+
+## 开发原则
+
+第一版优先完成"打开日志、解析日志、显示日志、搜索日志"这条主流程，再逐步增加实时监控、SQLite 和性能优化功能，避免项目一开始范围过大。

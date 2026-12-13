@@ -1,0 +1,23 @@
+# Build
+build/
+build-*/
+cmake-build-*/
+.cache/
+
+# vcpkg artifacts (vcpkg.json itself is tracked)
+vcpkg_installed/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Test artifacts
+testdata/generated/
+*.log.bak
