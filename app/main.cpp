@@ -1,4 +1,5 @@
 #include "core/log_reader.h"
+#include "core/file_tailer.h"
 #include "core/log_data_source.h"
 #include "storage/sql_log_source.h"
 #include "storage/log_storage.h"
@@ -45,6 +46,30 @@ const char* level_name(logmanager::Level level) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 4 && std::string(argv[1]) == "--tail") {
+        std::size_t polls = 0;
+        try {
+            const std::string count(argv[3]);
+            std::size_t parsed = 0;
+            const auto value = std::stoull(count, &parsed);
+            if (parsed != count.size()) throw std::invalid_argument("invalid count");
+            polls = static_cast<std::size_t>(value);
+        } catch (...) {
+            std::cerr << "Usage: LogManager --tail <file> <polls>\n";
+            return 2;
+        }
+        logmanager::FileTailer tailer;
+        if (!tailer.Open(argv[2])) { std::cerr << "Unable to open file\n"; return 1; }
+        const char* names[] = {"Added", "Truncated", "Replaced", "Unchanged", "OpenError"};
+        for (std::size_t i = 0; i < polls; ++i) {
+            const auto state = tailer.Poll();
+            std::size_t lines = 0;
+            for (const char ch : state.new_text) if (ch == '\n') ++lines;
+            if (!state.new_text.empty() && state.new_text.back() != '\n') ++lines;
+            std::cout << names[static_cast<int>(state.status)] << " lines=" << lines << '\n';
+        }
+        return 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "--open-bench") {
         using Clock = std::chrono::steady_clock;
         const auto t0 = Clock::now();
