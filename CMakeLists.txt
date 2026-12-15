@@ -6,8 +6,42 @@ set(CMAKE_CXX_COMPILER "D:/Software/Edit/Qt/Tools/mingw1310_64/bin/g++.exe" CACH
 
 project(LogManager LANGUAGES CXX)
 
+if(NOT CMAKE_PREFIX_PATH)
+    set(CMAKE_PREFIX_PATH "D:/Software/Edit/Qt/6.11.1/mingw_64" CACHE PATH "Qt 6 installation prefix")
+endif()
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(LogManager app/main.cpp)
+add_executable(LogManager
+    app/main.cpp
+    ui/main_window.cpp
+    ui/main_window.h
+    ui/log_table_model.cpp
+    ui/log_table_model.h
+    src/core/log_reader.cpp
+    src/parser/log_parser.cpp
+    src/parser/log_filter.cpp
+)
+target_include_directories(LogManager PRIVATE include ui)
+target_link_libraries(LogManager PRIVATE Qt6::Widgets)
+
+add_executable(gen_logs tools/gen_logs/gen_logs.cpp)
+
+enable_testing()
+find_package(GTest CONFIG REQUIRED)
+add_executable(parser_tests
+    tests/parser_tests.cpp
+    src/core/log_reader.cpp
+    src/parser/log_parser.cpp
+    src/parser/log_filter.cpp
+)
+target_include_directories(parser_tests PRIVATE include)
+target_link_libraries(parser_tests PRIVATE GTest::gtest_main)
+target_compile_definitions(parser_tests PRIVATE
+    TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata"
+)
+add_test(NAME parser_tests COMMAND parser_tests)

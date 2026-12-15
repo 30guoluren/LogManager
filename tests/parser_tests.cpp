@@ -1,0 +1,78 @@
+﻿#include "core/log_reader.h"
+#include "parser/log_filter.h"
+#include "parser/log_parser.h"
+
+#include <gtest/gtest.h>
+
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using logmanager::Level;
+using logmanager::LogFilter;
+using logmanager::LogParser;
+using logmanager::LogReader;
+
+TEST(LogReaderTest, ReadsSampleFile) {
+    const auto result = LogReader::load_file(std::string(TESTDATA_DIR) + "/sample.log");
+    ASSERT_TRUE(result.ok) << result.error_message;
+    EXPECT_EQ(result.parse_result.records.size(), 30U);
+    EXPECT_EQ(result.parse_result.error_count, 0U);
+}
+
+TEST(LogReaderTest, ReportsMissingFile) {
+    const auto result = LogReader::load_file(std::string(TESTDATA_DIR) + "/does-not-exist.log");
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.error_message.empty());
+}
+
+TEST(LogParserTest, ParsesValidLine) {
+    const auto record = LogParser::parse_line(
+        "2026-12-11 15:30:22 [INFO] [Network] Connected successfully");
+    ASSERT_TRUE(record.has_value());
+    EXPECT_EQ(record->timestamp, "2026-12-11 15:30:22");
+    EXPECT_EQ(record->level, Level::info);
+    EXPECT_EQ(record->module, "Network");
+    EXPECT_EQ(record->message, "Connected successfully");
+    EXPECT_EQ(record->raw_line,
+              "2026-12-11 15:30:22 [INFO] [Network] Connected successfully");
+}
+
+TEST(LogParserTest, CountsMalformedLinesInStream) {
+    std::istringstream input(
+        "2026-12-11 15:30:22 [INFO] [Network] Connected\n"
+        "this is not a log line\n"
+        "2026-12-11 15:30:23 [ERROR] [Storage] Write failed\n"
+        "2026-13-11 15:30:24 [WARN] [Parser] Invalid month\n"
+        "2026-12-11 15:30:25 [DEBUG] [UI] Ready\n");
+
+    const auto result = LogParser::parse_stream(input);
+    EXPECT_EQ(result.records.size(), 3U);
+    EXPECT_EQ(result.error_count, 2U);
+
+    std::ifstream malformed(std::string(TESTDATA_DIR) + "/malformed.log");
+    ASSERT_TRUE(malformed.is_open());
+    const auto malformed_result = LogParser::parse_stream(malformed);
+    EXPECT_EQ(malformed_result.records.size(), 2U);
+    EXPECT_EQ(malformed_result.error_count, 3U);
+}
+
+TEST(LogFilterTest, FiltersKeywordCaseInsensitivelyAcrossModuleAndMessage) {
+    std::vector<logmanager::LogRecord> records{
+        {"2026-12-11 15:30:22", Level::info, "Network", "Connected", "raw1"},
+        {"2026-12-11 15:30:23", Level::error, "Storage", "Disk ERROR", "raw2"},
+        {"2026-12-11 15:30:24", Level::warn, "ErrorHandler", "Recovered", "raw3"},
+    };
+
+    const auto filtered = LogFilter::filter(records, {}, "error");
+    ASSERT_EQ(filtered.size(), 2U);
+    EXPECT_EQ(filtered[0].module, "Storage");
+    EXPECT_EQ(filtered[1].module, "ErrorHandler");
+
+    std::ifstream sample(std::string(TESTDATA_DIR) + "/sample.log");
+    ASSERT_TRUE(sample.is_open());
+    const auto sample_result = LogParser::parse_stream(sample);
+    EXPECT_EQ(sample_result.records.size(), 30U);
+    EXPECT_EQ(sample_result.error_count, 0U);
+}

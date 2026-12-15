@@ -1,0 +1,5 @@
+2026-12-11 10:00:00 [INFO] [Parser] Valid before malformed rows
+broken line without timestamp
+2026-12-11 10:00:02 [ERROR] [Storage] Valid after malformed row
+2026-99-99 25:61:61 [WARN] [Parser] Invalid date and time
+not [even] close

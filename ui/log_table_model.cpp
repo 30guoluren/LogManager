@@ -1,0 +1,61 @@
+﻿#include "log_table_model.h"
+
+#include <QString>
+
+LogTableModel::LogTableModel(QObject* parent) : QAbstractTableModel(parent) {}
+
+int LogTableModel::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : static_cast<int>(records_.size());
+}
+
+int LogTableModel::columnCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : 4;
+}
+
+QVariant LogTableModel::data(const QModelIndex& index, int role) const {
+    if (!index.isValid() || role != Qt::DisplayRole || index.row() < 0 ||
+        static_cast<std::size_t>(index.row()) >= records_.size()) {
+        return {};
+    }
+
+    const auto& record = records_[static_cast<std::size_t>(index.row())];
+    switch (index.column()) {
+    case 0: return QString::fromStdString(record.timestamp);
+    case 1:
+        switch (record.level) {
+        case logmanager::Level::trace: return QStringLiteral("TRACE");
+        case logmanager::Level::debug: return QStringLiteral("DEBUG");
+        case logmanager::Level::info: return QStringLiteral("INFO");
+        case logmanager::Level::warn: return QStringLiteral("WARN");
+        case logmanager::Level::error: return QStringLiteral("ERROR");
+        case logmanager::Level::fatal: return QStringLiteral("FATAL");
+        }
+        return {};
+    case 2: return QString::fromStdString(record.module);
+    case 3: return QString::fromStdString(record.message);
+    default: return {};
+    }
+}
+
+QVariant LogTableModel::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (role != Qt::DisplayRole || orientation != Qt::Horizontal) {
+        return {};
+    }
+    switch (section) {
+    case 0: return QStringLiteral("时间");
+    case 1: return QStringLiteral("等级");
+    case 2: return QStringLiteral("模块");
+    case 3: return QStringLiteral("消息");
+    default: return {};
+    }
+}
+
+void LogTableModel::setRecords(std::vector<logmanager::LogRecord> records) {
+    beginResetModel();
+    records_ = std::move(records);
+    endResetModel();
+}
+
+const std::vector<logmanager::LogRecord>& LogTableModel::records() const noexcept {
+    return records_;
+}

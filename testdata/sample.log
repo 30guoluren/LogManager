@@ -1,0 +1,30 @@
+2026-12-11 15:30:22 [TRACE] [Network] Opening connection
+2026-12-11 15:30:23 [DEBUG] [Network] Connection parameters loaded
+2026-12-11 15:30:24 [INFO] [Network] Connected successfully
+2026-12-11 15:30:25 [WARN] [Network] Packet delay detected
+2026-12-11 15:30:26 [ERROR] [Network] Connection reset
+2026-12-11 15:30:27 [FATAL] [Network] Network subsystem stopped
+2026-12-11 15:31:22 [TRACE] [Parser] Reading next line
+2026-12-11 15:31:23 [DEBUG] [Parser] Token recognized
+2026-12-11 15:31:24 [INFO] [Parser] Parsed record
+2026-12-11 15:31:25 [WARN] [Parser] Unknown optional field
+2026-12-11 15:31:26 [ERROR] [Parser] Invalid timestamp
+2026-12-11 15:31:27 [FATAL] [Parser] Parser stopped
+2026-12-11 15:32:22 [TRACE] [Storage] Starting transaction
+2026-12-11 15:32:23 [DEBUG] [Storage] Preparing insert
+2026-12-11 15:32:24 [INFO] [Storage] Record saved
+2026-12-11 15:32:25 [WARN] [Storage] Slow transaction
+2026-12-11 15:32:26 [ERROR] [Storage] Disk write failed
+2026-12-11 15:32:27 [FATAL] [Storage] Database unavailable
+2026-12-11 15:33:22 [TRACE] [UI] Refresh requested
+2026-12-11 15:33:23 [DEBUG] [UI] Filter updated
+2026-12-11 15:33:24 [INFO] [UI] Table refreshed
+2026-12-11 15:33:25 [WARN] [UI] Large result set
+2026-12-11 15:33:26 [ERROR] [UI] View update failed
+2026-12-11 15:33:27 [FATAL] [UI] Main window cannot continue
+2026-12-11 15:34:22 [TRACE] [Auth] Checking credentials
+2026-12-11 15:34:23 [DEBUG] [Auth] User lookup complete
+2026-12-11 15:34:24 [INFO] [Auth] Login succeeded
+2026-12-11 15:34:25 [WARN] [Auth] Retry limit near
+2026-12-11 15:34:26 [ERROR] [Auth] Login rejected
+2026-12-11 15:34:27 [FATAL] [Auth] Authentication service offline
