@@ -1,6 +1,7 @@
 #include "core/log_monitor.h"
 
 #include "core/file_tailer.h"
+#include "core/file_watcher.h"
 #include "parser/log_parser.h"
 #include "storage/log_storage.h"
 
@@ -36,13 +37,18 @@ LogMonitor::LogMonitor(QObject* parent) : QObject(parent) {}
 LogMonitor::~LogMonitor() { stop(); }
 
 bool LogMonitor::start(const std::filesystem::path& file, const std::string& db_path,
-                       ParseFormat format, std::optional<RegexFormat> regex) {
+                       ParseFormat format, std::optional<RegexFormat> regex, bool use_rdcw) {
     stop();
     FileTailer probe;
     if (!probe.Open(file)) return false;
-    file_ = file; db_path_ = db_path; format_ = format; regex_ = std::move(regex);
+    file_ = file; db_path_ = db_path; format_ = format; regex_ = std::move(regex); use_rdcw_ = use_rdcw;
     stopping_ = false; appended_count_ = 0; parse_error_count_ = 0;
     append_latency_us_ = 0; append_batches_ = 0; error_.clear();
+    watcher_notification_count_ = 0;
+    {
+        std::lock_guard<std::mutex> lock(watcher_mutex_);
+        file_change_notified_ = false;
+    }
     {
         std::lock_guard<std::mutex> lock(capture_latency_mutex_);
         capture_latency_us_.clear();
@@ -53,6 +59,7 @@ bool LogMonitor::start(const std::filesystem::path& file, const std::string& db_
 
 void LogMonitor::stop() {
     stopping_ = true;
+    watcher_condition_.notify_all();
     if (worker_.joinable()) worker_.join();
 }
 
@@ -89,9 +96,40 @@ void LogMonitor::run() {
         LogStorage storage(db_path_);
         const auto init_error = storage.init();
         if (!init_error.empty()) throw std::runtime_error(init_error);
+        auto watcher = make_file_watcher(use_rdcw_);
+        if (!watcher->Start(file_, [this] {
+                ++watcher_notification_count_;
+                {
+                    std::lock_guard<std::mutex> lock(watcher_mutex_);
+                    file_change_notified_ = true;
+                }
+                watcher_condition_.notify_one();
+            })) {
+            if (use_rdcw_) {
+                watcher = make_file_watcher(false);
+                if (!watcher->Start(file_, [this] {
+                        ++watcher_notification_count_;
+                        {
+                            std::lock_guard<std::mutex> lock(watcher_mutex_);
+                            file_change_notified_ = true;
+                        }
+                        watcher_condition_.notify_one();
+                    })) throw std::runtime_error("Unable to start file watcher");
+            } else {
+                throw std::runtime_error("Unable to start file watcher");
+            }
+        }
         std::string pending;
         bool replace_pending = false;
         while (!stopping_) {
+            {
+                std::unique_lock<std::mutex> lock(watcher_mutex_);
+                watcher_condition_.wait_for(lock, std::chrono::seconds(2), [this] {
+                    return stopping_ || file_change_notified_;
+                });
+                file_change_notified_ = false;
+            }
+            if (stopping_) break;
             const auto state = tailer.Poll();
             if (state.status == TailerState::Status::OpenError) throw std::runtime_error("Monitored file became unavailable");
             const auto captured_at = std::chrono::system_clock::now();
@@ -143,6 +181,7 @@ void LogMonitor::run() {
         }
     } catch (const std::exception& ex) {
         stopping_ = true;
+        watcher_condition_.notify_all();
         const auto message = QString::fromLocal8Bit(ex.what());
         QMetaObject::invokeMethod(this, [this, message] { error_ = message; emit monitorError(message); }, Qt::QueuedConnection);
     }

@@ -48,6 +48,7 @@ add_executable(LogManager
     src/core/log_data_source.cpp
     src/core/encoding.cpp
     src/core/file_tailer.cpp
+    src/core/file_watcher.cpp
     src/core/log_monitor.cpp
     include/core/log_monitor.h
     src/logger/logger.cpp
@@ -145,7 +146,7 @@ target_include_directories(storage_tests PRIVATE include)
 target_link_libraries(storage_tests PRIVATE GTest::gtest_main unofficial::sqlite3::sqlite3)
 add_test(NAME storage_tests COMMAND storage_tests)
 
-add_executable(tailer_tests tests/tailer_tests.cpp src/core/file_tailer.cpp)
+add_executable(tailer_tests tests/tailer_tests.cpp src/core/file_tailer.cpp src/core/file_watcher.cpp)
 target_include_directories(tailer_tests PRIVATE include)
 target_link_libraries(tailer_tests PRIVATE GTest::gtest_main)
 add_test(NAME tailer_tests COMMAND tailer_tests)

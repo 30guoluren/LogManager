@@ -1,9 +1,13 @@
 #include "core/file_tailer.h"
+#include "core/file_watcher.h"
 
 #include <gtest/gtest.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 class FileTailerTest : public ::testing::Test {
 protected:
@@ -68,4 +72,15 @@ TEST_F(FileTailerTest, HandlesDeleteAndRecovery) {
     const auto recovered = tailer.Poll();
     EXPECT_EQ(recovered.status, logmanager::TailerState::Status::Added);
     EXPECT_EQ(recovered.new_text, "back\n");
+}
+
+TEST_F(FileTailerTest, PollingWatcherStopsAndNotifies) {
+    logmanager::PollingFileWatcher watcher;
+    std::atomic<bool> notified{false};
+    ASSERT_TRUE(watcher.Start(path_, [&notified] { notified = true; }));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!notified && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    watcher.Stop();
+    EXPECT_TRUE(notified);
 }
