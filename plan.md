@@ -210,6 +210,11 @@ logs
       - 提速来源分解（1M 行、真实 import 路径、D 盘）：FTS trigger 挂起 + rebuild ≈ 16s、3 个次级索引挂起后一次性重建 ≈ 13s、关 WAL autocheckpoint ≈ 2s。
 - [x] FTS5 查询 "exception"：23 ms，命中 0 条（生成样例不含该词；索引查询耗时低于 1s）。
 - [ ] 归档导出后可再导入，数据无损
+- [x] 存储层支持分页查询、时间范围、等级筛选、模块筛选及 FTS5/LIKE 消息查询（`storage_tests` 覆盖分页时间序、WARN+、FTS 及归档字段往返）。
+- [x] FTS5 可用性已通过 SQLite vcpkg 链接探测；多文件统一查询由 UI 导入后合并入同一 SQLite 索引支持。
+- [x] 归档导出/删除与重新导入无损（`ArchiveRoundtrip`）；UI 归档先成功写出文件再删除索引记录。
+- [x] SQLite 索引支持按源文件修改时间复用；百万行导入优化基线约 6.3 秒，FTS 查询 23 ms（生成样例不含 exception，命中数为 0）。
+- [ ] 人工验收：GUI 打开、二次复用索引提示，以及归档清理对话框和状态栏反馈。
 
 ## 第六阶段：实现实时日志监控
 

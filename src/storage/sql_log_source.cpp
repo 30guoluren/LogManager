@@ -14,6 +14,12 @@ std::string SqlLogSource::init(const std::string& db_path, const std::vector<Log
     return error_;
 }
 
+std::string SqlLogSource::open(const std::string& db_path) {
+    storage_ = std::make_unique<LogStorage>(db_path);
+    error_ = storage_->init();
+    return error_;
+}
+
 std::size_t SqlLogSource::filtered_count() const {
     return storage_ ? storage_->count_total(levels_, keyword_, module_, &error_) : 0;
 }

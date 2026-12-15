@@ -28,6 +28,7 @@ public:
 private slots:
     void openFile();
     void applyFilters();
+    void archiveCleanup();
 
 private:
     void updateModuleOptions();

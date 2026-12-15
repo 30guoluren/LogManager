@@ -10,6 +10,9 @@
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QDateTime>
+#include <QFile>
+#include <QTextStream>
 #include <array>
 #include <QFile>
 #include <QFileDialog>
@@ -33,6 +36,17 @@
 
 namespace {
 constexpr int kSearchDebounceIntervalMs = 200;
+const char* level_label(logmanager::Level level) {
+    switch (level) {
+    case logmanager::Level::trace: return "TRACE";
+    case logmanager::Level::debug: return "DEBUG";
+    case logmanager::Level::info: return "INFO";
+    case logmanager::Level::warn: return "WARN";
+    case logmanager::Level::error: return "ERROR";
+    case logmanager::Level::fatal: return "FATAL";
+    }
+    return "INFO";
+}
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -47,6 +61,10 @@ MainWindow::MainWindow(QWidget* parent)
     open_button->setText(QStringLiteral("打开文件"));
     toolbar->addWidget(open_button);
     connect(open_button, &QToolButton::clicked, this, &MainWindow::openFile);
+    auto* archive_button = new QToolButton(toolbar);
+    archive_button->setText(QStringLiteral("归档清理"));
+    toolbar->addWidget(archive_button);
+    connect(archive_button, &QToolButton::clicked, this, &MainWindow::archiveCleanup);
     auto* regex_button = new QToolButton(toolbar);
     regex_button->setText(QStringLiteral("高级格式"));
     toolbar->addWidget(regex_button);
@@ -122,6 +140,25 @@ void MainWindow::openFile() {
     if (paths.isEmpty()) {
         return;
     }
+    const auto source_path = QFile::encodeName(paths.front()).toStdString();
+    const auto source_mtime = QFileInfo(paths.front()).lastModified().toMSecsSinceEpoch();
+    QDir().mkpath(QStringLiteral("index_cache"));
+    const auto cached_db = QStringLiteral("index_cache/%1.db").arg(QFileInfo(paths.front()).completeBaseName());
+    QFile cached_meta(cached_db + QStringLiteral(".source"));
+    if (QFileInfo::exists(cached_db) && cached_meta.open(QIODevice::ReadOnly) &&
+        QString::fromUtf8(cached_meta.readAll()).trimmed() == QStringLiteral("%1|%2").arg(QString::fromStdString(source_path)).arg(source_mtime)) {
+        auto reused = std::make_shared<logmanager::SqlLogSource>();
+        const auto reuse_error = reused->open(QFile::encodeName(cached_db).toStdString());
+        if (reuse_error.empty()) {
+            opened_paths_.clear();
+            for (const auto& path : paths) opened_paths_.push_back(QFile::encodeName(path).toStdString());
+            records_.clear(); level_counts_.fill(0); parse_error_count_ = 0;
+            data_source_ = reused; total_records_ = reused->filtered_count();
+            model_->setDataSource(data_source_); updateModuleOptions(); applyFilters();
+            statusBar()->showMessage(QStringLiteral("复用索引 (%1 条)").arg(total_records_));
+            return;
+        }
+    }
     records_.clear();
     opened_paths_.clear();
     parse_error_count_ = 0;
@@ -146,14 +183,18 @@ void MainWindow::openFile() {
     total_records_ = records_.size(); level_counts_.fill(0);
     for (const auto& rec : records_) ++level_counts_[static_cast<std::size_t>(rec.level)];
     updateModuleOptions();
-    QDir().mkpath(QStringLiteral("index_cache"));
-    const auto db_path = QStringLiteral("index_cache/%1.db").arg(QFileInfo(paths.front()).completeBaseName());
+    const auto db_path = cached_db;
     auto sql_source = std::make_shared<logmanager::SqlLogSource>();
     QElapsedTimer timer; timer.start();
+    const auto meta_path = db_path + QStringLiteral(".source");
     const auto index_error = sql_source->init(QFile::encodeName(db_path).toStdString(), records_);
     const auto elapsed = timer.elapsed();
     if (index_error.empty()) {
         data_source_ = sql_source;
+        QFile meta_out(meta_path);
+        if (meta_out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            meta_out.write(QStringLiteral("%1|%2").arg(QString::fromStdString(source_path)).arg(source_mtime).toUtf8());
+        }
         statusBar()->showMessage(QStringLiteral("已索引 %1 条 (%2 ms)").arg(total_records_).arg(elapsed));
         records_.clear(); records_.shrink_to_fit();
     } else {
@@ -163,6 +204,43 @@ void MainWindow::openFile() {
     model_->setDataSource(data_source_);
     applyFilters();
     if (failures) statusBar()->showMessage(QStringLiteral("%1 个文件失败").arg(failures));
+}
+
+void MainWindow::archiveCleanup() {
+    if (opened_paths_.empty()) { statusBar()->showMessage(QStringLiteral("请先打开日志文件")); return; }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("归档清理时间范围"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* start = new QLineEdit(&dialog);
+    auto* end = new QLineEdit(&dialog);
+    start->setPlaceholderText(QStringLiteral("起始 YYYY-MM-DD HH:MM:SS"));
+    end->setPlaceholderText(QStringLiteral("结束 YYYY-MM-DD HH:MM:SS"));
+    layout->addWidget(start); layout->addWidget(end);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto begin = start->text().toStdString();
+    const auto finish = end->text().toStdString();
+    const auto db_path = QStringLiteral("index_cache/%1.db").arg(QFileInfo(QString::fromLocal8Bit(opened_paths_.front().c_str())).completeBaseName());
+    logmanager::LogStorage storage(QFile::encodeName(db_path).toStdString());
+    auto error = storage.init();
+    if (!error.empty()) { statusBar()->showMessage(QString::fromStdString(error)); return; }
+    const auto exported = storage.export_range(begin, finish, &error);
+    if (!error.empty()) { statusBar()->showMessage(QString::fromStdString(error)); return; }
+    const auto clean = [](std::string value) { for (char& ch : value) if (ch == ':' || ch == '/' || ch == '\\' || ch == ' ') ch = '_'; return value; };
+    const auto archive_path = QStringLiteral("index_cache/archive_%1_%2.log").arg(QString::fromStdString(clean(begin)), QString::fromStdString(clean(finish)));
+    QFile file(archive_path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) { statusBar()->showMessage(file.errorString()); return; }
+    QTextStream output(&file);
+    for (const auto& record : exported) output << QString::fromStdString(record.timestamp) << " [" << level_label(record.level) << "] [" << QString::fromStdString(record.module) << "] " << QString::fromStdString(record.message) << '\n';
+    output.flush();
+    if (output.status() != QTextStream::Ok || file.error() != QFileDevice::NoError) { statusBar()->showMessage(file.errorString()); return; }
+    file.close();
+    // Export and flush the archive before deleting from SQLite; this favors recoverability over atomic cross-file transactions.
+    if (!storage.delete_range(begin, finish, &error)) { statusBar()->showMessage(QString::fromStdString(error)); return; }
+    statusBar()->showMessage(QStringLiteral("归档 %1 条到 %2").arg(exported.size()).arg(archive_path));
 }
 
 void MainWindow::updateModuleOptions() {

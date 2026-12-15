@@ -12,6 +12,7 @@ namespace logmanager {
 class SqlLogSource final : public LogDataSource {
 public:
     std::string init(const std::string& db_path, const std::vector<LogRecord>& records);
+    std::string open(const std::string& db_path);
     std::size_t filtered_count() const override;
     std::vector<LogRecord> fetch_page(std::size_t offset, std::size_t limit) const override;
     void apply_filter(const std::set<Level>& levels, const std::string& keyword,

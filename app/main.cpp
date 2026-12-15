@@ -1,6 +1,7 @@
 #include "core/log_reader.h"
 #include "core/log_data_source.h"
 #include "storage/sql_log_source.h"
+#include "storage/log_storage.h"
 #include "log_table_model.h"
 #include "main_window.h"
 #include "parser/log_filter.h"
@@ -29,9 +30,45 @@ std::optional<logmanager::Level> parse_level(const std::string& text) {
     return std::nullopt;
 }
 
+const char* level_name(logmanager::Level level) {
+    switch (level) {
+    case logmanager::Level::trace: return "TRACE";
+    case logmanager::Level::debug: return "DEBUG";
+    case logmanager::Level::info: return "INFO";
+    case logmanager::Level::warn: return "WARN";
+    case logmanager::Level::error: return "ERROR";
+    case logmanager::Level::fatal: return "FATAL";
+    }
+    return "INFO";
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 6 && std::string(argv[1]) == "--archive") {
+        auto loaded = logmanager::LogReader::load_file(argv[2], logmanager::detect_format(argv[2]));
+        if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }
+        const std::string db_path = "index_cache/archive_e2e.db";
+        logmanager::LogStorage storage(db_path);
+        auto error = storage.init();
+        if (!error.empty()) { std::cerr << error << '\n'; return 1; }
+        if (storage.count_total() == 0 && storage.import_records(loaded.parse_result.records, &error) != loaded.parse_result.records.size()) {
+            std::cerr << error << '\n'; return 1;
+        }
+        const auto records = storage.export_range(argv[3], argv[4], &error);
+        if (!error.empty()) { std::cerr << error << '\n'; return 1; }
+        std::ofstream output(argv[5], std::ios::trunc);
+        if (!output) { std::cerr << "Unable to create archive output\n"; return 1; }
+        for (const auto& record : records) {
+            output << record.timestamp << " [" << level_name(record.level) << "] [" << record.module << "] " << record.message << '\n';
+        }
+        output.flush();
+        if (!output) { std::cerr << "Unable to write archive output\n"; return 1; }
+        output.close();
+        if (!storage.delete_range(argv[3], argv[4], &error)) { std::cerr << error << '\n'; return 1; }
+        std::cout << "Archived rows: " << records.size() << '\n';
+        return 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "--index") {
         auto loaded = logmanager::LogReader::load_file(argv[2]);
         if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }
