@@ -204,7 +204,10 @@ logs
 
 验收项：
 
-- [x] 100 万行导入 SQLite：59,941 ms（本机 MinGW 13.1 Release 基线）。
+- [x] 100 万行导入 SQLite：导入耗时基线（本机 MinGW 13.1 Release，`build/LogManager.exe --index testdata/generated/baseline_1m.log`）：
+      - 优化前（第五阶段初版，单事务逐条插入 + FTS trigger 同步 + 逐行维护 3 个次级索引）：59,941 ms。
+      - 优化后（WAL + synchronous=NORMAL + temp_store=MEMORY + 关 autocheckpoint、commit_batch=5000、导入期间挂起 FTS trigger 与 3 个次级 B-tree 索引、导入后一次性 FTS rebuild + 重建 trigger/索引）：**约 6,300 ms**（两次实测 6,400 / 6,296 ms，约 9.5 倍提速）。
+      - 提速来源分解（1M 行、真实 import 路径、D 盘）：FTS trigger 挂起 + rebuild ≈ 16s、3 个次级索引挂起后一次性重建 ≈ 13s、关 WAL autocheckpoint ≈ 2s。
 - [x] FTS5 查询 "exception"：23 ms，命中 0 条（生成样例不含该词；索引查询耗时低于 1s）。
 - [ ] 归档导出后可再导入，数据无损
 

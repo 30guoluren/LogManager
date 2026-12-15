@@ -10,7 +10,7 @@ std::string SqlLogSource::init(const std::string& db_path, const std::vector<Log
     storage_ = std::make_unique<LogStorage>(db_path);
     error_ = storage_->init();
     if (!error_.empty()) return error_;
-    storage_->import_records(records, 1000, &error_);
+    storage_->import_records(records, &error_);
     return error_;
 }
 

@@ -33,6 +33,29 @@ std::string fts_query(const std::string& keyword) {
 }
 
 struct QueryParts { std::string where; std::vector<SqlValue> binds; };
+// FTS5 同步 trigger 的建表 SQL 常量：init() 用它建 trigger，import_records 在导入前
+// 逐个 DROP、导入成功 rebuild FTS 后原样重建（见 log_storage.h 的取舍说明）。
+constexpr char kLogsAiTriggerSql[] =
+    "CREATE TRIGGER IF NOT EXISTS logs_ai AFTER INSERT ON logs BEGIN INSERT INTO logs_fts(rowid,message) VALUES(new.id,new.message); END;";
+constexpr char kLogsAdTriggerSql[] =
+    "CREATE TRIGGER IF NOT EXISTS logs_ad AFTER DELETE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message) VALUES('delete',old.id,old.message); END;";
+constexpr char kLogsAuTriggerSql[] =
+    "CREATE TRIGGER IF NOT EXISTS logs_au AFTER UPDATE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message) VALUES('delete',old.id,old.message); INSERT INTO logs_fts(rowid,message) VALUES(new.id,new.message); END;";
+
+// 导入时挂起、成功后重建的次级 B-tree 索引（1M 行实测：逐行维护 3 个索引比挂起后
+// 一次性重建慢一个数量级，故 import_records 先 DROP、导入后 CREATE）。
+constexpr char kIdxLogsTimestampSql[] = "CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON logs(timestamp);";
+constexpr char kIdxLogsLevelSql[] = "CREATE INDEX IF NOT EXISTS idx_logs_level ON logs(level);";
+constexpr char kIdxLogsModuleSql[] = "CREATE INDEX IF NOT EXISTS idx_logs_module ON logs(module);";
+
+std::string fts_trigger_sqls() {
+    return std::string(kLogsAiTriggerSql) + kLogsAdTriggerSql + kLogsAuTriggerSql;
+}
+
+std::string import_index_sqls() {
+    return std::string(kIdxLogsTimestampSql) + kIdxLogsLevelSql + kIdxLogsModuleSql;
+}
+
 QueryParts make_where(const std::set<Level>& levels, const std::string& keyword,
                       const std::string& module, bool use_fts) {
     QueryParts parts;
@@ -65,36 +88,86 @@ LogStorage::LogStorage(const std::string& path) : db_(std::make_unique<SqliteDb>
 
 std::string LogStorage::init() {
     if (!db_->is_open()) return db_->error();
+    const std::string trigger_sql = fts_trigger_sqls();
     return db_->exec(
         "CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, level INTEGER NOT NULL, module TEXT NOT NULL, message TEXT NOT NULL, source_file TEXT NOT NULL DEFAULT '');"
-        "CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON logs(timestamp);"
-        "CREATE INDEX IF NOT EXISTS idx_logs_level ON logs(level);"
-        "CREATE INDEX IF NOT EXISTS idx_logs_module ON logs(module);"
+        + import_index_sqls() +
         "CREATE VIRTUAL TABLE IF NOT EXISTS logs_fts USING fts5(message, content='logs', content_rowid='id');"
-        "CREATE TRIGGER IF NOT EXISTS logs_ai AFTER INSERT ON logs BEGIN INSERT INTO logs_fts(rowid,message) VALUES(new.id,new.message); END;"
-        "CREATE TRIGGER IF NOT EXISTS logs_ad AFTER DELETE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message) VALUES('delete',old.id,old.message); END;"
-        "CREATE TRIGGER IF NOT EXISTS logs_au AFTER UPDATE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message) VALUES('delete',old.id,old.message); INSERT INTO logs_fts(rowid,message) VALUES(new.id,new.message); END;");
+        + trigger_sql);
+}
+
+std::size_t LogStorage::import_records(const std::vector<LogRecord>& records,
+                                       std::string* error, std::size_t commit_batch) {
+    return import_records(records, commit_batch, error);
 }
 
 std::size_t LogStorage::import_records(const std::vector<LogRecord>& records,
                                        std::size_t commit_batch, std::string* error) {
-    (void)commit_batch;
-    std::string message = db_->exec("BEGIN;");
-    if (!message.empty()) { if(error)*error=message; return 0; }
-    SqliteDb::Statement statement;
-    message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file) VALUES(?,?,?,?,?)", statement);
+    // 提速 PRAGMA：WAL + synchronous=NORMAL 免去逐事务全量 fsync，temp_store=MEMORY
+    // 把排序/临时表放内存。journal_mode 会持久保留为 WAL，synchronous 导入结束恢复 FULL。
+    std::string message = db_->exec("PRAGMA journal_mode=WAL;");
+    if (message.empty()) message = db_->exec("PRAGMA synchronous=NORMAL;");
+    if (message.empty()) message = db_->exec("PRAGMA temp_store=MEMORY;");
+    // 分批提交会让 WAL 保持 ~全库大小，默认 1000 页的 autocheckpoint 会在每个
+    // commit 边界反复对整个 WAL 做 checkpoint（1M 行时实测占导入总时长的大头），
+    // 所以导入期间关掉 autocheckpoint，结束后显式 checkpoint 一次再恢复默认 1000。
+    if (message.empty()) message = db_->exec("PRAGMA wal_autocheckpoint=0;");
+    if (!message.empty()) { if (error) *error = message; return 0; }
+    // 导入期间挂起 FTS5 同步 trigger（见头文件取舍说明），成功后一次性 rebuild。
+    message = db_->exec("DROP TRIGGER IF EXISTS logs_ai; DROP TRIGGER IF EXISTS logs_ad; DROP TRIGGER IF EXISTS logs_au;");
+    if (!message.empty()) { if (error) *error = message; return 0; }
+    // 同样挂起三个次级 B-tree 索引：逐行维护 B-tree 比导入后一次性 CREATE 慢约 10 倍
+    // （1M 行实测 inserts 阶段 18.7s vs 2s）。索引在导入全部成功后重建，失败时在收尾
+    // 阶段补建，避免留下"无索引"的退化库。
+    message = db_->exec("DROP INDEX IF EXISTS idx_logs_timestamp; DROP INDEX IF EXISTS idx_logs_level; DROP INDEX IF EXISTS idx_logs_module;");
+    if (!message.empty()) { if (error) *error = message; return 0; }
+
+    const std::size_t batch = commit_batch == 0 ? 5000 : commit_batch;
     std::size_t imported = 0;
-    for (const auto& record : records) {
+    bool failed = false;
+    std::string batch_error;
+    for (std::size_t offset = 0; !failed && offset < records.size(); offset += batch) {
+        const std::size_t count = std::min(batch, records.size() - offset);
+        message = db_->exec("BEGIN;");
         if (!message.empty()) break;
-        const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module, record.message, record.source_file};
-        for (std::size_t i = 0; i < values.size(); ++i) { message = statement.bind(static_cast<int>(i + 1), values[i]); if (!message.empty()) break; }
-        if (message.empty() && statement.step() != SQLITE_DONE) message = db_->error();
-        if (message.empty()) { ++imported; message = statement.reset(); }
+        SqliteDb::Statement statement;
+        message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file) VALUES(?,?,?,?,?)", statement);
+        for (std::size_t i = 0; message.empty() && i < count; ++i) {
+            const auto& record = records[offset + i];
+            const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module, record.message, record.source_file};
+            for (std::size_t v = 0; v < values.size(); ++v) {
+                message = statement.bind(static_cast<int>(v + 1), values[v]);
+                if (!message.empty()) break;
+            }
+            if (message.empty() && statement.step() != SQLITE_DONE) message = db_->error();
+            if (message.empty()) message = statement.reset();
+        }
+        if (message.empty()) message = db_->exec("COMMIT;");
+        if (!message.empty()) {
+            // 单批失败：回滚该批，保留已提交批次，停止后续批次并跳过 FTS rebuild。
+            batch_error = message;
+            failed = true;
+            db_->exec("ROLLBACK;");
+        } else {
+            imported += count;
+        }
     }
-    if (message.empty()) message = db_->exec("COMMIT;");
-    if (!message.empty()) { db_->exec("ROLLBACK;"); imported = 0; }
+    if (!failed) {
+        // 全部插入成功：重建 FTS 索引（rebuild 与逐条 trigger 插入结果等价，见
+        // tests/storage_tests.cpp 的 FtsRebuildEquivalence）、重建 trigger 和次级索引。
+        message = db_->exec("INSERT INTO logs_fts(logs_fts) VALUES('rebuild');");
+        if (message.empty()) message = db_->exec(fts_trigger_sqls());
+        if (message.empty()) message = db_->exec(import_index_sqls());
+    } else {
+        // 失败路径也补建次级索引，保证库不处于"无索引"退化状态（数据保留已提交批次）。
+        db_->exec(import_index_sqls());
+    }
+    message = failed ? batch_error : message;
+    db_->exec("PRAGMA synchronous=FULL;");  // 无论成败都恢复（journal_mode 保留为 WAL）
+    db_->exec("PRAGMA wal_autocheckpoint=1000;");
+    db_->exec("PRAGMA wal_checkpoint(TRUNCATE);");  // 收尾 checkpoint，避免留下巨大的 .db-wal
     if (error) *error = message;
-    return imported;
+    return message.empty() || failed ? imported : 0;
 }
 
 std::size_t LogStorage::count_total(const std::set<Level>& levels, const std::string& keyword,

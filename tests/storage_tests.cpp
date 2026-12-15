@@ -76,3 +76,69 @@ TEST(StorageTest, ArchiveRoundtrip) {
         EXPECT_EQ(roundtrip[i].source_file, expected[i].source_file);
     }
 }
+
+// FTS rebuild 等价性（import_records 提速路径 vs 普通逐条插 + trigger 同步）：
+// 同一批记录，一边走 import_records（挂起 trigger + 导入后 FTS5 rebuild），
+// 另一边用原始 sqlite3 逐条插入且 FTS5 同步 trigger 全程在位，
+// 两边 count_total 必须一致，且 FTS 搜同一关键词命中数必须一致。
+TEST(StorageTest, FtsRebuildEquivalence) {
+    const auto fixtures = fixture_records();
+
+    // 路径一：import_records（挂起 FTS trigger，导入后 rebuild）。
+    logmanager::LogStorage storage(test_db_path());
+    ASSERT_TRUE(storage.init().empty());
+    std::string error;
+    ASSERT_EQ(storage.import_records(fixtures, &error), fixtures.size()) << error;
+
+    // 路径二：原始 sqlite3，trigger 全程在位，逐条插入。
+    const std::string create =
+        "CREATE TABLE logs(id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, level INTEGER NOT NULL,"
+        " module TEXT NOT NULL, message TEXT NOT NULL, source_file TEXT NOT NULL DEFAULT '');"
+        "CREATE VIRTUAL TABLE logs_fts USING fts5(message, content='logs', content_rowid='id');"
+        "CREATE TRIGGER logs_ai AFTER INSERT ON logs BEGIN INSERT INTO logs_fts(rowid,message) VALUES(new.id,new.message); END;";
+    sqlite3* reference = nullptr;
+    ASSERT_EQ(sqlite3_open(":memory:", &reference), SQLITE_OK);
+    char* exec_error = nullptr;
+    ASSERT_EQ(sqlite3_exec(reference, create.c_str(), nullptr, nullptr, &exec_error), SQLITE_OK);
+    if (exec_error) sqlite3_free(exec_error);
+    sqlite3_stmt* insert = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(reference, "INSERT INTO logs(timestamp,level,module,message,source_file)"
+                                           " VALUES(?,?,?,?,?)", -1, &insert, nullptr), SQLITE_OK);
+    for (std::size_t i = 0; i < fixtures.size(); ++i) {
+        const auto& record = fixtures[i];
+        sqlite3_bind_text(insert, 1, record.timestamp.c_str(), static_cast<int>(record.timestamp.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int64(insert, 2, static_cast<std::int64_t>(record.level));
+        sqlite3_bind_text(insert, 3, record.module.c_str(), static_cast<int>(record.module.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(insert, 4, record.message.c_str(), static_cast<int>(record.message.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(insert, 5, record.source_file.c_str(), static_cast<int>(record.source_file.size()), SQLITE_TRANSIENT);
+        ASSERT_EQ(sqlite3_step(insert), SQLITE_DONE);
+        sqlite3_reset(insert);
+        sqlite3_clear_bindings(insert);
+    }
+    sqlite3_finalize(insert);
+
+    // 两边总行数一致。
+    sqlite3_stmt* count = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(reference, "SELECT COUNT(*) FROM logs", -1, &count, nullptr), SQLITE_OK);
+    std::int64_t reference_total = 0;
+    while (sqlite3_step(count) == SQLITE_ROW) reference_total = sqlite3_column_int64(count, 0);
+    sqlite3_finalize(count);
+    EXPECT_EQ(storage.count_total({}, {}, {}, &error), static_cast<std::size_t>(reference_total)) << error;
+
+    // FTS 搜同一关键词，命中数一致。
+    const std::vector<std::string> keywords{"exception", "regular", "record"};
+    for (const auto& keyword : keywords) {
+        const auto import_hits = storage.count_total({}, keyword, {}, &error);
+        ASSERT_TRUE(error.empty()) << error;
+        const std::string match = "SELECT COUNT(*) FROM logs_fts WHERE logs_fts MATCH '\"" + keyword + "\"'";
+        sqlite3_stmt* match_stmt = nullptr;
+        const int match_rc = sqlite3_prepare_v2(reference, match.c_str(), -1, &match_stmt, nullptr);
+        EXPECT_EQ(match_rc, SQLITE_OK) << "prepare of: " << match << " err: " << sqlite3_errmsg(reference);
+        if (match_rc != SQLITE_OK) continue;
+        std::int64_t reference_hits = 0;
+        while (sqlite3_step(match_stmt) == SQLITE_ROW) reference_hits = sqlite3_column_int64(match_stmt, 0);
+        sqlite3_finalize(match_stmt);
+        EXPECT_EQ(import_hits, static_cast<std::size_t>(reference_hits)) << "keyword: " << keyword;
+    }
+    sqlite3_close(reference);
+}
