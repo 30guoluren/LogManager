@@ -13,6 +13,7 @@ jobs:
       - name: Install Qt 6 and build tools
         run: |
           sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git wget ca-certificates
           if sudo apt-get install -y qt6-base-dev qt6-base-dev-tools; then
             echo "Qt6 installed from the official repository"
           else
@@ -30,12 +31,16 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y qt6-base-dev qt6-base-dev-tools
           fi
-          sudo apt-get install -y ninja-build
 
       - name: Bootstrap vcpkg
         run: |
+          set -euxo pipefail
           git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          test -s "$HOME/vcpkg/bootstrap-vcpkg.sh"
+          chmod +x "$HOME/vcpkg/bootstrap-vcpkg.sh"
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          test -x "$HOME/vcpkg/vcpkg"
+          "$HOME/vcpkg/vcpkg" --version
           "$HOME/vcpkg/vcpkg" install --triplet x64-linux
 
       - name: Configure and build
@@ -57,6 +62,7 @@ jobs:
       - name: Install Qt 6 and build tools
         run: |
           sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git wget ca-certificates
           if sudo apt-get install -y qt6-base-dev qt6-base-dev-tools; then
             echo "Qt6 installed from the official repository"
           else
@@ -74,12 +80,16 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y qt6-base-dev qt6-base-dev-tools
           fi
-          sudo apt-get install -y ninja-build
 
       - name: Bootstrap vcpkg
         run: |
+          set -euxo pipefail
           git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          test -s "$HOME/vcpkg/bootstrap-vcpkg.sh"
+          chmod +x "$HOME/vcpkg/bootstrap-vcpkg.sh"
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          test -x "$HOME/vcpkg/vcpkg"
+          "$HOME/vcpkg/vcpkg" --version
           "$HOME/vcpkg/vcpkg" install --triplet x64-linux
 
       - name: Configure with AddressSanitizer
