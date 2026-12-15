@@ -11,6 +11,7 @@ if(NOT CMAKE_PREFIX_PATH)
 endif()
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(spdlog CONFIG REQUIRED)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,11 +24,12 @@ add_executable(LogManager
     ui/log_table_model.cpp
     ui/log_table_model.h
     src/core/log_reader.cpp
+    src/logger/logger.cpp
     src/parser/log_parser.cpp
     src/parser/log_filter.cpp
 )
 target_include_directories(LogManager PRIVATE include ui)
-target_link_libraries(LogManager PRIVATE Qt6::Widgets)
+target_link_libraries(LogManager PRIVATE Qt6::Widgets spdlog::spdlog)
 
 add_executable(gen_logs tools/gen_logs/gen_logs.cpp)
 
@@ -45,3 +47,22 @@ target_compile_definitions(parser_tests PRIVATE
     TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata"
 )
 add_test(NAME parser_tests COMMAND parser_tests)
+
+add_executable(logger_tests
+    tests/logger_roundtrip_test.cpp
+    src/logger/logger.cpp
+    src/core/log_reader.cpp
+    src/parser/log_parser.cpp
+)
+target_include_directories(logger_tests PRIVATE include)
+target_link_libraries(logger_tests PRIVATE GTest::gtest_main spdlog::spdlog)
+add_test(NAME logger_tests COMMAND logger_tests)
+
+add_executable(logger_thread_tests
+    tests/logger_thread_test.cpp
+    src/logger/logger.cpp
+    src/parser/log_parser.cpp
+)
+target_include_directories(logger_thread_tests PRIVATE include)
+target_link_libraries(logger_thread_tests PRIVATE GTest::gtest_main spdlog::spdlog)
+add_test(NAME logger_thread_tests COMMAND logger_thread_tests)
