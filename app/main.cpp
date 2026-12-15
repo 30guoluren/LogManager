@@ -109,14 +109,17 @@ int main(int argc, char* argv[]) {
                   << "\nSQLite database: " << db_path << '\n';
         return 0;
     }
-    if (argc >= 4 && std::string(argv[1]) == "--tail-live") {
+    if ((argc == 4 || argc == 5) && std::string(argv[1]) == "--tail-live") {
         int seconds = 0;
         try { seconds = std::stoi(argv[3]); } catch (...) { seconds = 0; }
-        if (seconds <= 0) { std::cerr << "Usage: LogManager --tail-live <file> <seconds>\n"; return 2; }
+        const bool use_rdcw = argc != 5 || std::string(argv[4]) != "--polling";
+        if (argc == 5 && use_rdcw) { std::cerr << "Unknown tail-live option: " << argv[4] << '\n'; return 2; }
+        if (seconds <= 0) { std::cerr << "Usage: LogManager --tail-live <file> <seconds> [--polling]\n"; return 2; }
         QCoreApplication application(argc, argv);
         logmanager::LogMonitor monitor;
         const auto db_path = (std::filesystem::temp_directory_path() / "logmanager-tail-live.db").string();
-        if (!monitor.start(std::filesystem::u8path(argv[2]), db_path, logmanager::detect_format(argv[2]))) {
+        if (!monitor.start(std::filesystem::u8path(argv[2]), db_path,
+                           logmanager::detect_format(argv[2]), std::nullopt, use_rdcw)) {
             std::cerr << "Unable to start monitor\n"; return 1;
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
@@ -129,6 +132,7 @@ int main(int argc, char* argv[]) {
         std::cout << "Appended rows: " << monitor.appended_count()
                   << "\nParse errors: " << monitor.parse_error_count()
                   << "\nAverage append latency ms: " << monitor.average_append_latency_ms()
+                  << "\nWatcher notifications: " << monitor.watcher_notification_count()
                   << "\nCapture latency samples: " << monitor.capture_latency_sample_count()
                   << "\nCapture latency P50 ms: " << monitor.percentile_capture_latency_ms(0.50)
                   << "\nCapture latency P95 ms: " << monitor.percentile_capture_latency_ms(0.95) << '\n';

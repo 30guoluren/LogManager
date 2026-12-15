@@ -36,7 +36,7 @@ private slots:
 private:
     void updateModuleOptions();
     void updateStatistics(const std::vector<logmanager::LogRecord>& filtered);
-    void startMonitor(const std::string& file, const QString& db_path);
+    void startMonitor(const std::string& file, const QString& db_path, bool use_rdcw = true);
     void handleAppended(int count);
     void handleFileState(int status);
 

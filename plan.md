@@ -220,7 +220,7 @@ logs
 
 实现类似 `tail -f` 的功能：
 
-- 监控文件新增内容（按决策清单：ReadDirectoryChangesW 封装 `FileWatcher`，轮询兜底）
+- 监控文件新增内容（Windows 默认 `ReadDirectoryChangesW` 目录 watcher，非 Windows/启动失败时轮询回退；监控线程保留 2s 兜底）
 - 自动解析新增日志
 - 自动滚动到底部（用户上翻时暂停跟随，到底部自动恢复）
 - 文件被清空后重新读取
@@ -234,6 +234,8 @@ logs
 - [x] `spdlog` 滚动日志写入时 UI 实时追加，延迟 < 1s（`scripts/tail_latency.ps1 -Samples 30 -IntervalMs 200`：30 个样本，P50 **382.646 ms**，P95 **783.364 ms**；目标 P95 < 1,000 ms）
 - [x] 运行中截断/删除文件，监控不崩溃、不丢后续内容（`tailer_tests` 四场景全通过；新增 `ReplaceSourceFileRemovesStaleRows` 验证按 `source_file` 清旧并批量写新；GUI 截断/替换状态栏提示需人工目测）
 - [x] 用户上翻查看时不强行拉回底部（已有 follow-bottom 逻辑；需人工 GUI 验收）
+- [x] Windows 文件变更来源由 `FileWatcher`/RDCW 驱动，停止时 watcher 线程与句柄可等待回收；RDCW 目录监听配 25ms 文件属性变化兜底以应对通知合并。
+- [ ] RDCW 实时捕获 P95 < 100ms：本机 30 条、100ms 间隔实测 P50 **377.253 ms**、P95 **751.366 ms**；同负载 500ms 轮询对照 P50 **380.965 ms**、P95 **766.141 ms**。目前端到端延迟未达标，后续需分析持续打开文件的 Windows 写入可见性/通知合并。
 
 ## 第七阶段：测试和性能优化
 

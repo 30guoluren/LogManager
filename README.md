@@ -176,7 +176,7 @@ ctest --test-dir build --output-on-failure
 - **编码层全量读入（P1）**：1GB 文件场景峰值内存约为文件大小的 3–4 倍；后续以流式分块读取、转码和解析缓解。
 - **CMake 本地硬编码路径**：Qt、MinGW、vcpkg 和 winpthread 路径面向当前本地开发环境；跨平台 CI 与环境探测待做。
 - **关键字搜索最坏约 0.5 秒**：1M 行下使用 FTS5 整词命中与模块/消息 LIKE 子串兜底的并集，最坏情况需要扫描数据，当前可接受。
-- **实时监控轮询间隔为 500ms**：满足当前 P95 小于 1 秒的目标；后续可用 `ReadDirectoryChangesW` 将检测延迟优化到小于 100ms。
+- **实时监控延迟仍待优化**：Windows 已接入 `ReadDirectoryChangesW` 目录 watcher，结合 25ms 文件属性变化检查和 2s 全量兜底；100ms 写入间隔实测 P95 为 `751.366 ms`，与 500ms 轮询对照 `766.141 ms` 接近，未达 `<100ms` 目标。后续需解决持续打开文件时 Windows 通知合并/写入可见性问题。
 
 ## 许可证
 

@@ -154,9 +154,10 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow() { if (monitor_) monitor_->stop(); }
 
-void MainWindow::startMonitor(const std::string& file, const QString& db_path) {
+void MainWindow::startMonitor(const std::string& file, const QString& db_path, bool use_rdcw) {
     if (!monitor_->start(std::filesystem::u8path(file), QFile::encodeName(db_path).toStdString(),
-                         regex_format_ ? logmanager::ParseFormat::Text : logmanager::detect_format(file), regex_format_)) {
+                         regex_format_ ? logmanager::ParseFormat::Text : logmanager::detect_format(file),
+                         regex_format_, use_rdcw)) {
         statusBar()->showMessage(QStringLiteral("无法启动文件跟随: ") + QString::fromStdString(file));
         return;
     }
