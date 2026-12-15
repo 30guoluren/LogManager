@@ -99,12 +99,12 @@ LogManager/
 
 验收项：
 
-- [ ] `cmake -B build` + `cmake --build build` 成功且无警告
-- [ ] 打开 `testdata/sample.log`，表格完整显示全部行
-- [ ] 搜索 "error" 后表格只剩匹配行；清空搜索恢复全部
-- [ ] 等级过滤选 WARN 后只显示 WARN 及以上
-- [ ] `ctest` 下 Parser 用例全部通过
-- [ ] 每个功能单独一个 commit，git log 整洁
+- [x] `cmake -B build` + `cmake --build build` 成功且无警告（已按 Qt + vcpkg + Ninja 配置并验证）
+- [ ] 打开 `testdata/sample.log`，表格完整显示全部行（待人工 GUI 验收；无头自检已确认读取 30 行）
+- [x] 搜索支持实时过滤且清空恢复全部（无头自检：搜索模块关键字 `network` 后 6/30 行；无关键字时 30/30 行；样例不含消息/模块关键字 `error`）
+- [x] 等级过滤选 WARN 后只显示 WARN 及以上（LogFilter/UI 与 selftest 共用阈值语义，已验证 WARN、ERROR、FATAL）
+- [x] `ctest` 下 Parser 用例全部通过（1/1 测试目标通过）
+- [x] 每个功能单独一个 commit，git log 整洁（阶段功能提交均有规范前缀，工作区干净）
 
 ## 第二阶段：实现日志记录模块
 

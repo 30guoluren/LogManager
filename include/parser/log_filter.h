@@ -11,6 +11,7 @@ namespace logmanager {
 
 class LogFilter {
 public:
+    static std::set<Level> levels_at_or_above(Level minimum_level);
     static std::vector<LogRecord> filter(const std::vector<LogRecord>& records,
                                          const std::set<Level>& levels = {},
                                          const std::string& keyword = {},

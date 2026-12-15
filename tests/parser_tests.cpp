@@ -76,3 +76,20 @@ TEST(LogFilterTest, FiltersKeywordCaseInsensitivelyAcrossModuleAndMessage) {
     EXPECT_EQ(sample_result.records.size(), 30U);
     EXPECT_EQ(sample_result.error_count, 0U);
 }
+
+TEST(LogFilterTest, IncludesSelectedLevelAndAllHigherLevels) {
+    std::vector<logmanager::LogRecord> records{
+        {"t", Level::trace, "M", "trace", ""},
+        {"t", Level::debug, "M", "debug", ""},
+        {"t", Level::info, "M", "info", ""},
+        {"t", Level::warn, "M", "warn", ""},
+        {"t", Level::error, "M", "error", ""},
+        {"t", Level::fatal, "M", "fatal", ""},
+    };
+    const auto levels = LogFilter::levels_at_or_above(Level::warn);
+    const auto filtered = LogFilter::filter(records, levels);
+    ASSERT_EQ(filtered.size(), 3U);
+    EXPECT_EQ(filtered[0].level, Level::warn);
+    EXPECT_EQ(filtered[1].level, Level::error);
+    EXPECT_EQ(filtered[2].level, Level::fatal);
+}

@@ -102,7 +102,8 @@ void MainWindow::applyFilters() {
     std::set<logmanager::Level> levels;
     const int level = level_combo_->currentData().toInt();
     if (level >= 0) {
-        levels.insert(static_cast<logmanager::Level>(level));
+        levels = logmanager::LogFilter::levels_at_or_above(
+            static_cast<logmanager::Level>(level));
     }
     const auto module = module_combo_->currentData().toString().toStdString();
     const auto filtered = logmanager::LogFilter::filter(
