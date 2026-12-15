@@ -1,13 +1,16 @@
 ﻿cmake_minimum_required(VERSION 3.21)
 
-# Use the Qt-bundled MinGW toolchain selected for this project.
-set(CMAKE_C_COMPILER "D:/Software/Edit/Qt/Tools/mingw1310_64/bin/gcc.exe" CACHE FILEPATH "C compiler")
-set(CMAKE_CXX_COMPILER "D:/Software/Edit/Qt/Tools/mingw1310_64/bin/g++.exe" CACHE FILEPATH "C++ compiler")
+# Prefer the local Qt MinGW toolchain only when it exists on this Windows host.
+set(LOCAL_QT_ROOT "D:/Software/Edit/Qt")
+if(WIN32 AND EXISTS "${LOCAL_QT_ROOT}/Tools/mingw1310_64/bin/g++.exe")
+    set(CMAKE_C_COMPILER "${LOCAL_QT_ROOT}/Tools/mingw1310_64/bin/gcc.exe" CACHE FILEPATH "C compiler")
+    set(CMAKE_CXX_COMPILER "${LOCAL_QT_ROOT}/Tools/mingw1310_64/bin/g++.exe" CACHE FILEPATH "C++ compiler")
+endif()
 
 project(LogManager LANGUAGES CXX)
 
-if(NOT CMAKE_PREFIX_PATH)
-    set(CMAKE_PREFIX_PATH "D:/Software/Edit/Qt/6.11.1/mingw_64" CACHE PATH "Qt 6 installation prefix")
+if(NOT CMAKE_PREFIX_PATH AND WIN32 AND EXISTS "${LOCAL_QT_ROOT}/6.11.1/mingw_64")
+    set(CMAKE_PREFIX_PATH "${LOCAL_QT_ROOT}/6.11.1/mingw_64" CACHE PATH "Qt 6 installation prefix")
 endif()
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
@@ -21,10 +24,17 @@ if(MINGW)
     # Static winpthread provides the __gthr_win32_* internal symbols that
     # statically built dependencies (spdlog/fmt) reference; the .dll.a
     # import lib only exports the pthread_* API.
-    set(WINPTHREADS_LIB "D:/Software/Edit/Qt/Tools/mingw1310_64/x86_64-w64-mingw32/lib/libwinpthread.a")
-    if(NOT EXISTS ${WINPTHREADS_LIB})
+    set(WINPTHREADS_HINTS
+        "D:/Software/Edit/Qt/Tools/mingw1310_64/x86_64-w64-mingw32/lib"
+        "D:/Software/Edit/Qt/Tools/mingw1120_64/x86_64-w64-mingw32/lib"
+        "C:/mingw64/x86_64-w64-mingw32/lib")
+    find_file(WINPTHREADS_STATIC_LIB NAMES libwinpthread.a
+        HINTS ${WINPTHREADS_HINTS} NO_DEFAULT_PATH)
+    if(WINPTHREADS_STATIC_LIB)
+        set(WINPTHREADS_LIB "${WINPTHREADS_STATIC_LIB}")
+    else()
         find_library(WINPTHREADS_LIB NAMES winpthread
-            HINTS "C:/mingw64/x86_64-w64-mingw32/lib" NO_DEFAULT_PATH)
+            HINTS ${WINPTHREADS_HINTS} NO_DEFAULT_PATH)
     endif()
     if(WINPTHREADS_LIB AND NOT WINPTHREADS_LIB-NOTFOUND)
         set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} ${WINPTHREADS_LIB}")
