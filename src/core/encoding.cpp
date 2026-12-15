@@ -4,11 +4,46 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include <cerrno>
+#include <iconv.h>
+#endif
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
+
+#ifndef _WIN32
+bool iconv_to_utf8(std::string_view bytes, const char* source_encoding, std::string& output) {
+    iconv_t converter = iconv_open("UTF-8", source_encoding);
+    if (converter == reinterpret_cast<iconv_t>(-1)) return false;
+    output.clear();
+    output.resize(bytes.size() * 2 + 16);
+    char* input = const_cast<char*>(bytes.data());
+    std::size_t input_left = bytes.size();
+    char* converted = output.data();
+    std::size_t output_left = output.size();
+    while (input_left != 0) {
+        const auto result = iconv(converter, &input, &input_left, &converted, &output_left);
+        if (result != static_cast<std::size_t>(-1)) continue;
+        if (errno == E2BIG) {
+            const auto used = output.size() - output_left;
+            output.resize(output.size() * 2 + 16);
+            converted = output.data() + used;
+            output_left = output.size() - used;
+            continue;
+        }
+        iconv_close(converter);
+        output.clear();
+        return false;
+    }
+    iconv_close(converter);
+    output.resize(output.size() - output_left);
+    return true;
+}
 #endif
 
 namespace logmanager {
@@ -142,6 +177,14 @@ EncodingResult to_utf8(std::string_view raw_bytes, SourceEncoding source_hint) {
                                         result.utf8.data(), needed, nullptr, nullptr) == needed) return result;
             }
         }
+    }
+#endif
+#ifndef _WIN32
+    if (result.detected == SourceEncoding::Gbk) {
+        if (iconv_to_utf8(content, "GB18030", result.utf8)) return result;
+    } else if (result.detected == SourceEncoding::Utf16LE || result.detected == SourceEncoding::Utf16BE) {
+        const char* encoding = result.detected == SourceEncoding::Utf16LE ? "UTF-16LE" : "UTF-16BE";
+        if (iconv_to_utf8(content, encoding, result.utf8)) return result;
     }
 #endif
     result.mapped = false;
