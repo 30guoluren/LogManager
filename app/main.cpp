@@ -1,4 +1,5 @@
 #include "core/log_reader.h"
+#include "core/encoding.h"
 #include "core/file_tailer.h"
 #include "core/log_monitor.h"
 #include "core/log_data_source.h"
@@ -49,6 +50,77 @@ const char* level_name(logmanager::Level level) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 4 && std::string(argv[1]) == "--selftest" && std::string(argv[2]) == "--perf") {
+        using Clock = std::chrono::steady_clock;
+        const std::filesystem::path file_path = std::filesystem::u8path(argv[3]);
+        const auto open_started = Clock::now();
+        std::ifstream input(file_path, std::ios::binary);
+        if (!input) {
+            std::cerr << "Failed to open log file: " << file_path.string() << '\n';
+            return 1;
+        }
+        std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        if (input.bad()) {
+            std::cerr << "Error while reading log file: " << file_path.string() << '\n';
+            return 1;
+        }
+        const auto decoded = logmanager::to_utf8(bytes);
+        if (!decoded.mapped) {
+            std::cerr << decoded.error_message << '\n';
+            return 1;
+        }
+
+        std::istringstream stream(decoded.utf8);
+        const auto parse_started = Clock::now();
+        auto parsed = logmanager::LogParser::parse_stream(stream, logmanager::detect_format(file_path.string()));
+        const auto parse_finished = Clock::now();
+        for (auto& record : parsed.records) record.source_file = file_path.string();
+
+        const auto db_path = file_path.string() + ".perf.db";
+        logmanager::SqlLogSource source;
+        const auto import_started = Clock::now();
+        const auto import_error = source.init(db_path, parsed.records);
+        const auto import_finished = Clock::now();
+        if (!import_error.empty()) {
+            std::cerr << "SQLite import failed: " << import_error << '\n';
+            return 1;
+        }
+
+        source.apply_filter({}, "exception", {});
+        const auto fts_started = Clock::now();
+        const auto exception_count = source.filtered_count();
+        const auto fts_finished = Clock::now();
+        if (!source.error().empty()) {
+            std::cerr << "FTS query failed: " << source.error() << '\n';
+            return 1;
+        }
+
+        source.clear_filter();
+        const auto fetch_started = Clock::now();
+        const auto first_page = source.fetch_page(0, 64);
+        const auto fetch_finished = Clock::now();
+        if (!source.error().empty()) {
+            std::cerr << "First page query failed: " << source.error() << '\n';
+            return 1;
+        }
+
+        const auto millis = [](auto begin, auto end) {
+            return std::chrono::duration<double, std::milli>(end - begin).count();
+        };
+        std::cout << "File bytes: " << bytes.size()
+                  << "\nRows: " << parsed.records.size()
+                  << "\nParse errors: " << parsed.error_count
+                  << "\nRead/decode ms: " << millis(open_started, parse_started)
+                  << "\nParse ms: " << millis(parse_started, parse_finished)
+                  << "\nSQLite import ms: " << millis(import_started, import_finished)
+                  << "\nOpen total ms: " << millis(open_started, import_finished)
+                  << "\nFTS exception query ms: " << millis(fts_started, fts_finished)
+                  << "\nFTS exception rows: " << exception_count
+                  << "\nFirst fetch_page ms: " << millis(fetch_started, fetch_finished)
+                  << "\nFirst page rows: " << first_page.size()
+                  << "\nSQLite database: " << db_path << '\n';
+        return 0;
+    }
     if (argc >= 4 && std::string(argv[1]) == "--tail-live") {
         int seconds = 0;
         try { seconds = std::stoi(argv[3]); } catch (...) { seconds = 0; }
