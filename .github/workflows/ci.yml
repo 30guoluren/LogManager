@@ -13,13 +13,24 @@ jobs:
       - name: Install Qt 6 and build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ca-certificates curl gnupg lsb-release ninja-build
-          curl -fsSL https://packagecloud.io/qt6/qt6/gpgkey \
-            | sudo gpg --dearmor --yes -o /usr/share/keyrings/qt6-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/qt6-archive-keyring.gpg] https://packagecloud.io/qt6/qt6/ubuntu/ $(lsb_release -cs) main" \
-            | sudo tee /etc/apt/sources.list.d/qt6-qt6.list
-          sudo apt-get update
-          sudo apt-get install -y qt6-base-dev qt6-base-dev-tools
+          if sudo apt-get install -y qt6-base-dev qt6-base-dev-tools; then
+            echo "Qt6 installed from the official repository"
+          else
+            # Newer Ubuntu images carry qt6-base-dev in the official repos.
+            # Fall back to the community qt6 apt repo (apt.q6.org) when the
+            # official one does not provide it.
+            echo "Official repo lacks qt6-base-dev; adding the community qt6 repo"
+            sudo apt-get install -y ca-certificates gpgv wget
+            wget -qO /tmp/q6.gpg https://apt.q6.org/q6.gpg
+            sudo install -d -m 0755 /etc/apt/keyrings
+            sudo install -m 0644 /tmp/q6.gpg /etc/apt/keyrings/q6.gpg
+            codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+            echo "deb [signed-by=/etc/apt/keyrings/q6.gpg] https://apt.q6.org/ubuntu/ ${codename} main" \
+              | sudo tee /etc/apt/sources.list.d/q6.list
+            sudo apt-get update
+            sudo apt-get install -y qt6-base-dev qt6-base-dev-tools
+          fi
+          sudo apt-get install -y ninja-build
 
       - name: Bootstrap vcpkg
         run: |
@@ -46,13 +57,24 @@ jobs:
       - name: Install Qt 6 and build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ca-certificates curl gnupg lsb-release ninja-build
-          curl -fsSL https://packagecloud.io/qt6/qt6/gpgkey \
-            | sudo gpg --dearmor --yes -o /usr/share/keyrings/qt6-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/qt6-archive-keyring.gpg] https://packagecloud.io/qt6/qt6/ubuntu/ $(lsb_release -cs) main" \
-            | sudo tee /etc/apt/sources.list.d/qt6-qt6.list
-          sudo apt-get update
-          sudo apt-get install -y qt6-base-dev qt6-base-dev-tools
+          if sudo apt-get install -y qt6-base-dev qt6-base-dev-tools; then
+            echo "Qt6 installed from the official repository"
+          else
+            # Newer Ubuntu images carry qt6-base-dev in the official repos.
+            # Fall back to the community qt6 apt repo (apt.q6.org) when the
+            # official one does not provide it.
+            echo "Official repo lacks qt6-base-dev; adding the community qt6 repo"
+            sudo apt-get install -y ca-certificates gpgv wget
+            wget -qO /tmp/q6.gpg https://apt.q6.org/q6.gpg
+            sudo install -d -m 0755 /etc/apt/keyrings
+            sudo install -m 0644 /tmp/q6.gpg /etc/apt/keyrings/q6.gpg
+            codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+            echo "deb [signed-by=/etc/apt/keyrings/q6.gpg] https://apt.q6.org/ubuntu/ ${codename} main" \
+              | sudo tee /etc/apt/sources.list.d/q6.list
+            sudo apt-get update
+            sudo apt-get install -y qt6-base-dev qt6-base-dev-tools
+          fi
+          sudo apt-get install -y ninja-build
 
       - name: Bootstrap vcpkg
         run: |
