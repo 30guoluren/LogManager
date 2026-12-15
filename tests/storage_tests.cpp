@@ -78,6 +78,26 @@ TEST(StorageTest, AppendBatchKeepsFtsInSync) {
     EXPECT_EQ(storage.count_total({}, "appendprobe", {}, &error), 200U) << error;
 }
 
+TEST(StorageTest, ReplaceSourceFileRemovesStaleRows) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    std::vector<logmanager::LogRecord> old_rows{
+        {"2026-12-14 10:00:00", logmanager::Level::info, "old", "old row", {}, "tail.log"},
+        {"2026-12-14 10:00:01", logmanager::Level::error, "old", "stale row", {}, "tail.log"},
+        {"2026-12-14 10:00:02", logmanager::Level::warn, "other", "keep row", {}, "other.log"},
+    };
+    std::string error;
+    ASSERT_EQ(storage.append_batch(old_rows, &error), old_rows.size()) << error;
+    const std::vector<logmanager::LogRecord> new_rows{
+        {"2026-12-14 10:00:03", logmanager::Level::info, "new", "replacement", {}, "tail.log"},
+    };
+    ASSERT_EQ(storage.replace_source_file("tail.log", new_rows, &error), 1U) << error;
+    EXPECT_EQ(storage.count_total({}, {}, {}, &error), 2U) << error;
+    EXPECT_EQ(storage.count_total({}, "stale", {}, &error), 0U) << error;
+    EXPECT_EQ(storage.count_total({}, "replacement", {}, &error), 1U) << error;
+    EXPECT_EQ(storage.count_total({}, "keep", {}, &error), 1U) << error;
+}
+
 TEST(StorageTest, AppendBatchLevelCountsFillMissingLevelsWithZero) {
     logmanager::LogStorage storage(":memory:");
     ASSERT_TRUE(storage.init().empty());

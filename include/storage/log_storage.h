@@ -36,6 +36,9 @@ public:
     std::size_t import_records(const std::vector<LogRecord>& records,
                               std::string* error, std::size_t commit_batch = 5000);
     std::size_t append_batch(const std::vector<LogRecord>& records, std::string* error = nullptr);
+    std::size_t replace_source_file(const std::string& source_file,
+                                     const std::vector<LogRecord>& records,
+                                     std::string* error = nullptr);
     std::array<std::size_t, 6> level_counts(std::string* error = nullptr) const;
     std::size_t count_total(const std::set<Level>& levels = {}, const std::string& keyword = {},
                             const std::string& module = {}, std::string* error = nullptr) const;

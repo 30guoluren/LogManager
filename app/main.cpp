@@ -49,7 +49,7 @@ const char* level_name(logmanager::Level level) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc == 4 && std::string(argv[1]) == "--tail-live") {
+    if (argc >= 4 && std::string(argv[1]) == "--tail-live") {
         int seconds = 0;
         try { seconds = std::stoi(argv[3]); } catch (...) { seconds = 0; }
         if (seconds <= 0) { std::cerr << "Usage: LogManager --tail-live <file> <seconds>\n"; return 2; }
@@ -68,7 +68,10 @@ int main(int argc, char* argv[]) {
         QCoreApplication::processEvents();
         std::cout << "Appended rows: " << monitor.appended_count()
                   << "\nParse errors: " << monitor.parse_error_count()
-                  << "\nAverage append latency ms: " << monitor.average_append_latency_ms() << '\n';
+                  << "\nAverage append latency ms: " << monitor.average_append_latency_ms()
+                  << "\nCapture latency samples: " << monitor.capture_latency_sample_count()
+                  << "\nCapture latency P50 ms: " << monitor.percentile_capture_latency_ms(0.50)
+                  << "\nCapture latency P95 ms: " << monitor.percentile_capture_latency_ms(0.95) << '\n';
         return 0;
     }
     if (argc == 4 && std::string(argv[1]) == "--tail") {

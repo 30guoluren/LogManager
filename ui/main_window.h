@@ -38,6 +38,7 @@ private:
     void updateStatistics(const std::vector<logmanager::LogRecord>& filtered);
     void startMonitor(const std::string& file, const QString& db_path);
     void handleAppended(int count);
+    void handleFileState(int status);
 
     LogTableModel* model_;
     QTableView* table_;
@@ -57,6 +58,7 @@ private:
     std::unique_ptr<logmanager::LogMonitor> monitor_;
     bool follow_bottom_ = true;
     std::size_t paused_new_rows_ = 0;
+    QString file_state_notice_;
 };
 
 #endif  // LOGMANAGER_UI_MAIN_WINDOW_H

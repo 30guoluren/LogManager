@@ -2,6 +2,7 @@
 
 #include "core/log_reader.h"
 #include "core/encoding.h"
+#include "core/file_tailer.h"
 #include "log_table_model.h"
 #include "parser/log_filter.h"
 #include "parser/log_format.h"
@@ -59,6 +60,7 @@ MainWindow::MainWindow(QWidget* parent)
       module_combo_(new QComboBox(this)), statistics_(new QLabel(this)) {
     monitor_ = std::make_unique<logmanager::LogMonitor>();
     connect(monitor_.get(), &logmanager::LogMonitor::recordsAppended, this, &MainWindow::handleAppended, Qt::QueuedConnection);
+    connect(monitor_.get(), &logmanager::LogMonitor::fileStateChanged, this, &MainWindow::handleFileState, Qt::QueuedConnection);
     connect(monitor_.get(), &logmanager::LogMonitor::monitorError, this, [this](const QString& message) {
         statusBar()->showMessage(QStringLiteral("监控错误: ") + message);
     }, Qt::QueuedConnection);
@@ -159,7 +161,7 @@ void MainWindow::startMonitor(const std::string& file, const QString& db_path) {
         statusBar()->showMessage(QStringLiteral("无法启动文件跟随: ") + QString::fromStdString(file));
         return;
     }
-    paused_new_rows_ = 0; follow_bottom_ = true;
+    paused_new_rows_ = 0; follow_bottom_ = true; file_state_notice_.clear();
     statusBar()->showMessage(QStringLiteral("跟随中: %1").arg(QString::fromStdString(file)));
 }
 
@@ -182,7 +184,28 @@ void MainWindow::handleAppended(int count) {
         paused_new_rows_ += static_cast<std::size_t>(count);
         statusBar()->showMessage(QStringLiteral("已暂停跟随(新 %1 条)").arg(paused_new_rows_));
     }
+    if (!file_state_notice_.isEmpty()) statusBar()->showMessage(file_state_notice_);
     updateStatistics({});
+}
+
+void MainWindow::handleFileState(int status) {
+    const auto truncated = static_cast<int>(logmanager::TailerState::Status::Truncated);
+    const auto replaced = static_cast<int>(logmanager::TailerState::Status::Replaced);
+    if (status == truncated) {
+        file_state_notice_ = QStringLiteral("文件被截断, 已从头重新跟踪");
+    } else if (status == replaced) {
+        file_state_notice_ = QStringLiteral("文件被替换, 已重新跟踪");
+    } else {
+        return;
+    }
+    if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
+        sql->invalidate_count();
+        total_records_ = 0;
+        level_counts_.fill(0);
+    }
+    model_->refresh();
+    updateStatistics({});
+    statusBar()->showMessage(file_state_notice_);
 }
 
 void MainWindow::openFile() {

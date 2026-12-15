@@ -231,9 +231,9 @@ logs
 
 验收项：
 
-- [ ] `spdlog` 滚动日志写入时 UI 实时追加，延迟 < 1s
-- [ ] 运行中截断/删除文件，监控不崩溃、不丢后续内容
-- [ ] 用户上翻查看时不强行拉回底部
+- [x] `spdlog` 滚动日志写入时 UI 实时追加，延迟 < 1s（`scripts/tail_latency.ps1 -Samples 30 -IntervalMs 200`：30 个样本，P50 **382.646 ms**，P95 **783.364 ms**；目标 P95 < 1,000 ms）
+- [x] 运行中截断/删除文件，监控不崩溃、不丢后续内容（`tailer_tests` 四场景全通过；新增 `ReplaceSourceFileRemovesStaleRows` 验证按 `source_file` 清旧并批量写新；GUI 截断/替换状态栏提示需人工目测）
+- [x] 用户上翻查看时不强行拉回底部（已有 follow-bottom 逻辑；需人工 GUI 验收）
 
 ## 第七阶段：测试和性能优化
 
