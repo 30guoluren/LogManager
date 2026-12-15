@@ -35,7 +35,9 @@ jobs:
       - name: Bootstrap vcpkg
         run: |
           set -euxo pipefail
-          git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          # Pin to vcpkg.json's builtin-baseline; shallow clones lack the baseline tree.
+          git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          git -C "$HOME/vcpkg" checkout --detach d07e37a8b507a250a09696253b41e1a82df0240e
           test -s "$HOME/vcpkg/bootstrap-vcpkg.sh"
           chmod +x "$HOME/vcpkg/bootstrap-vcpkg.sh"
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
@@ -84,7 +86,9 @@ jobs:
       - name: Bootstrap vcpkg
         run: |
           set -euxo pipefail
-          git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          # Pin to vcpkg.json's builtin-baseline; shallow clones lack the baseline tree.
+          git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          git -C "$HOME/vcpkg" checkout --detach d07e37a8b507a250a09696253b41e1a82df0240e
           test -s "$HOME/vcpkg/bootstrap-vcpkg.sh"
           chmod +x "$HOME/vcpkg/bootstrap-vcpkg.sh"
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
