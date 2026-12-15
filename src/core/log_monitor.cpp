@@ -177,7 +177,16 @@ void LogMonitor::run() {
                     }
                 }
             }
-            for (int i = 0; i < 50 && !stopping_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            {
+                // Cooldown throttles repeated polls; a new watcher notification or
+                // stop preempts it within 10ms so detection latency stays far below
+                // the 500ms polling period.
+                std::unique_lock<std::mutex> lock(watcher_mutex_);
+                for (int i = 0; i < 50; ++i) {
+                    if (stopping_ || file_change_notified_) break;
+                    watcher_condition_.wait_for(lock, std::chrono::milliseconds(10));
+                }
+            }
         }
     } catch (const std::exception& ex) {
         stopping_ = true;

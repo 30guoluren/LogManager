@@ -34,7 +34,7 @@
 
 ```text
                          monitor worker thread
-文件 --轮询--> FileTailer --> LogMonitor --解析/单写者--> SQLite
+文件 --RDCW 通知/轮询兜底--> FileTailer --> LogMonitor --解析/单写者--> SQLite
                                                         |
                                                         v
                          UI main thread              SqlLogSource
@@ -157,7 +157,7 @@ ctest --test-dir build --output-on-failure
 - SQLite 导入：优化前单事务逐条插入约 `59.9 s`；优化后约 `6.3 s`，约 9.5 倍提速。
 - 导入优化分解：挂起 FTS trigger 后一次 rebuild 约 `16 s`，挂起三个次级 B-tree 索引后重建约 `13 s`，关闭 WAL autocheckpoint 约 `2 s`。这些是分解测量，不应简单相加为最终导入耗时。
 - FTS5 查询 `exception`：约 `20–23 ms`，样例未命中该词。
-- 实时 tail 延迟：30 次、200ms 写入间隔，P50 `382.646 ms`，P95 `783.364 ms`。
+- 实时监控延迟：100ms 写入间隔、30 次样本，RDCW 目录监听 P50 `23.485 ms`、P95 `27.511 ms`（达标 <100ms）；500ms 轮询对照 P50 `245.14 ms`、P95 `486.731 ms`。历史基线（200ms 写入间隔、轮询）P50 `382.646 ms`、P95 `783.364 ms`。
 - 30MB/100MB/500MB/1GB 大文件矩阵：本机日常程序占用较高，测量触发内存保护，未得到有效大文件级数据；1GB 级标记为“资源受限未测”，条件满足后可补测。
 
 ## 设计取舍
@@ -176,7 +176,7 @@ ctest --test-dir build --output-on-failure
 - **编码层全量读入（P1）**：1GB 文件场景峰值内存约为文件大小的 3–4 倍；后续以流式分块读取、转码和解析缓解。
 - **CMake 本地硬编码路径**：Qt、MinGW、vcpkg 和 winpthread 路径面向当前本地开发环境；跨平台 CI 与环境探测待做。
 - **关键字搜索最坏约 0.5 秒**：1M 行下使用 FTS5 整词命中与模块/消息 LIKE 子串兜底的并集，最坏情况需要扫描数据，当前可接受。
-- **实时监控延迟仍待优化**：Windows 已接入 `ReadDirectoryChangesW` 目录 watcher，结合 25ms 文件属性变化检查和 2s 全量兜底；100ms 写入间隔实测 P95 为 `751.366 ms`，与 500ms 轮询对照 `766.141 ms` 接近，未达 `<100ms` 目标。后续需解决持续打开文件时 Windows 通知合并/写入可见性问题。
+- **实时监控延迟已达标**：Windows 默认 `ReadDirectoryChangesW` 目录 watcher（25ms 文件属性检查与 2s 全量兜底保留），`LogMonitor` 工作循环按通知唤醒；100ms 写入间隔实测 P50 `23.485 ms`、P95 `27.511 ms`（目标 <100ms）；500ms 轮询对照 P50 `245.14 ms`、P95 `486.731 ms`。`--polling` 可回退轮询。
 
 ## 许可证
 
