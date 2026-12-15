@@ -3,8 +3,10 @@
 
 #include "core/log_record.h"
 #include "core/log_data_source.h"
+#include "storage/sql_log_source.h"
 
 #include <QMainWindow>
+#include <array>
 
 #include <vector>
 #include <optional>
@@ -42,7 +44,9 @@ private:
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;
     std::optional<logmanager::RegexFormat> regex_format_;
-    std::shared_ptr<logmanager::MemoryLogSource> data_source_;
+    std::shared_ptr<logmanager::LogDataSource> data_source_;
+    std::size_t total_records_ = 0;
+    std::array<std::size_t, 6> level_counts_{};
 };
 
 #endif  // LOGMANAGER_UI_MAIN_WINDOW_H

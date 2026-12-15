@@ -5,8 +5,11 @@
 #include "log_table_model.h"
 #include "parser/log_filter.h"
 #include "parser/log_format.h"
+#include "storage/sql_log_source.h"
 
 #include <QComboBox>
+#include <QDir>
+#include <QElapsedTimer>
 #include <array>
 #include <QFile>
 #include <QFileDialog>
@@ -74,7 +77,7 @@ MainWindow::MainWindow(QWidget* parent)
             parse_error_count_ += result.error_count;
             for (auto& record : result.records) { record.source_file = path; records_.push_back(std::move(record)); }
         }
-        data_source_ = std::make_shared<logmanager::MemoryLogSource>(std::move(records_));
+        data_source_ = std::make_shared<logmanager::MemoryLogSource>(records_);
         model_->setDataSource(data_source_);
         updateModuleOptions(); applyFilters();
     });
@@ -140,9 +143,24 @@ void MainWindow::openFile() {
                         std::make_move_iterator(result.parse_result.records.begin()),
                         std::make_move_iterator(result.parse_result.records.end()));
     }
-    data_source_ = std::make_shared<logmanager::MemoryLogSource>(std::move(records_));
-    model_->setDataSource(data_source_);
+    total_records_ = records_.size(); level_counts_.fill(0);
+    for (const auto& rec : records_) ++level_counts_[static_cast<std::size_t>(rec.level)];
     updateModuleOptions();
+    QDir().mkpath(QStringLiteral("index_cache"));
+    const auto db_path = QStringLiteral("index_cache/%1.db").arg(QFileInfo(paths.front()).completeBaseName());
+    auto sql_source = std::make_shared<logmanager::SqlLogSource>();
+    QElapsedTimer timer; timer.start();
+    const auto index_error = sql_source->init(QFile::encodeName(db_path).toStdString(), records_);
+    const auto elapsed = timer.elapsed();
+    if (index_error.empty()) {
+        data_source_ = sql_source;
+        statusBar()->showMessage(QStringLiteral("已索引 %1 条 (%2 ms)").arg(total_records_).arg(elapsed));
+        records_.clear(); records_.shrink_to_fit();
+    } else {
+        data_source_ = std::make_shared<logmanager::MemoryLogSource>(records_);
+        statusBar()->showMessage(QStringLiteral("SQLite 索引失败，使用内存数据源: %1").arg(QString::fromStdString(index_error)));
+    }
+    model_->setDataSource(data_source_);
     applyFilters();
     if (failures) statusBar()->showMessage(QStringLiteral("%1 个文件失败").arg(failures));
 }
@@ -150,7 +168,7 @@ void MainWindow::openFile() {
 void MainWindow::updateModuleOptions() {
     const auto previous = module_combo_->currentData().toString();
     std::set<QString> modules;
-    const auto& records = data_source_ ? data_source_->records() : records_;
+    const auto& records = records_;
     for (const auto& record : records) {
         modules.insert(QString::fromStdString(record.module));
     }
@@ -183,13 +201,10 @@ void MainWindow::applyFilters() {
 
 void MainWindow::updateStatistics(const std::vector<logmanager::LogRecord>& filtered) {
     std::array<qulonglong, 6> counts{};
-    const auto& records = data_source_ ? data_source_->records() : records_;
-    for (const auto& record : records) {
-        ++counts[static_cast<std::size_t>(record.level)];
-    }
+    for (std::size_t i=0;i<counts.size();++i) counts[i]=level_counts_[i];
     statistics_->setText(
         QStringLiteral("总行数 %1 | 当前 %2 | TRACE %3 DEBUG %4 INFO %5 WARN %6 ERROR %7 FATAL %8")
-            .arg(static_cast<qulonglong>(records.size()))
+            .arg(static_cast<qulonglong>(total_records_))
             .arg(static_cast<qulonglong>(data_source_ ? data_source_->filtered_count() : filtered.size()))
             .arg(counts[0]).arg(counts[1]).arg(counts[2]).arg(counts[3]).arg(counts[4]).arg(counts[5]) +
             QStringLiteral(" | 解析错误 %1").arg(static_cast<qulonglong>(parse_error_count_)));

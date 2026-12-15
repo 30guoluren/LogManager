@@ -27,6 +27,7 @@ public:
         Statement& operator=(const Statement&) = delete;
         std::string bind(int index, const SqlValue& value);
         int step();
+        std::string reset();
         int columns() const;
         SqlValue value(int column) const;
         sqlite3_stmt* native() const noexcept { return statement_; }

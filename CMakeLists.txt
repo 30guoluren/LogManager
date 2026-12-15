@@ -50,9 +50,14 @@ add_executable(LogManager
     src/logger/logger.cpp
     src/parser/log_parser.cpp
     src/parser/log_filter.cpp
+    src/storage/sqlite_db.cpp
+    src/storage/log_storage.cpp
+    src/storage/log_archive.cpp
+    src/storage/sql_log_source.cpp
 )
 target_include_directories(LogManager PRIVATE include ui)
-target_link_libraries(LogManager PRIVATE Qt6::Widgets spdlog::spdlog Threads::Threads)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
+target_link_libraries(LogManager PRIVATE Qt6::Widgets spdlog::spdlog Threads::Threads unofficial::sqlite3::sqlite3)
 
 add_executable(gen_logs tools/gen_logs/gen_logs.cpp)
 
@@ -128,7 +133,7 @@ target_compile_definitions(parser_regex_tests PRIVATE
 add_test(NAME parser_regex_tests COMMAND parser_regex_tests)
 
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
-add_executable(storage_tests tests/storage_tests.cpp src/storage/sqlite_db.cpp src/storage/log_storage.cpp src/storage/log_archive.cpp src/parser/log_filter.cpp)
+add_executable(storage_tests tests/storage_tests.cpp src/storage/sqlite_db.cpp src/storage/log_storage.cpp src/storage/log_archive.cpp src/storage/sql_log_source.cpp src/parser/log_filter.cpp)
 target_include_directories(storage_tests PRIVATE include)
 target_link_libraries(storage_tests PRIVATE GTest::gtest_main unofficial::sqlite3::sqlite3)
 add_test(NAME storage_tests COMMAND storage_tests)

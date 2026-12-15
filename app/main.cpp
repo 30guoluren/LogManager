@@ -1,5 +1,6 @@
 #include "core/log_reader.h"
 #include "core/log_data_source.h"
+#include "storage/sql_log_source.h"
 #include "log_table_model.h"
 #include "main_window.h"
 #include "parser/log_filter.h"
@@ -14,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <filesystem>
 
 namespace {
 
@@ -30,6 +32,28 @@ std::optional<logmanager::Level> parse_level(const std::string& text) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 3 && std::string(argv[1]) == "--index") {
+        auto loaded = logmanager::LogReader::load_file(argv[2]);
+        if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }
+        std::filesystem::create_directories("index_cache");
+        const auto db_path = (std::filesystem::path("index_cache") / (std::filesystem::path(argv[2]).stem().string()+".db")).string();
+        logmanager::SqlLogSource source;
+        const auto start = std::chrono::steady_clock::now();
+        const auto error = source.init(db_path, loaded.parse_result.records);
+        const auto imported = std::chrono::steady_clock::now();
+        if (!error.empty()) { std::cerr << error << '\n'; return 1; }
+        std::string query_error;
+        logmanager::LogStorage storage(db_path);
+        if (auto init_error = storage.init(); !init_error.empty()) { std::cerr << init_error << '\n'; return 1; }
+        const auto query_start = std::chrono::steady_clock::now();
+        const auto total = storage.count_total({}, {}, {}, &query_error);
+        const auto exceptions = storage.count_total({}, "exception", {}, &query_error);
+        const auto query_end = std::chrono::steady_clock::now();
+        auto ms=[](auto a,auto b){return std::chrono::duration_cast<std::chrono::milliseconds>(b-a).count();};
+        std::cout << "Import ms: " << ms(start,imported) << "\ncount_total: " << total
+                  << "\nFTS exception hits: " << exceptions << "\nFTS query ms: " << ms(query_start,query_end) << '\n';
+        return query_error.empty() ? 0 : 1;
+    }
     if (argc == 3 && std::string(argv[1]) == "--bench") {
         using Clock = std::chrono::steady_clock;
         const auto start = Clock::now();

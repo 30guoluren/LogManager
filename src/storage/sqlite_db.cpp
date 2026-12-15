@@ -21,6 +21,12 @@ std::string SqliteDb::Statement::bind(int index, const SqlValue& value) {
     return rc == SQLITE_OK ? std::string{} : sqlite3_errstr(rc);
 }
 int SqliteDb::Statement::step() { return statement_ ? sqlite3_step(statement_) : SQLITE_MISUSE; }
+std::string SqliteDb::Statement::reset() {
+    if (!statement_) return "Invalid SQLite statement";
+    int rc = sqlite3_reset(statement_);
+    if (rc == SQLITE_OK) rc = sqlite3_clear_bindings(statement_);
+    return rc == SQLITE_OK ? std::string{} : sqlite3_errstr(rc);
+}
 int SqliteDb::Statement::columns() const { return statement_ ? sqlite3_column_count(statement_) : 0; }
 SqlValue SqliteDb::Statement::value(int column) const {
     switch (sqlite3_column_type(statement_, column)) {

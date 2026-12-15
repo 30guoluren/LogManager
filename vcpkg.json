@@ -3,7 +3,10 @@
   "version-string": "0.1.0",
   "dependencies": [
     "spdlog",
-    "sqlite3",
+    {
+      "name": "sqlite3",
+      "features": ["fts5"]
+    },
     "gtest"
   ],
   "overrides": [

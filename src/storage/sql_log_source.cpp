@@ -1,0 +1,33 @@
+#include "storage/sql_log_source.h"
+
+#include <filesystem>
+
+namespace logmanager {
+
+std::string SqlLogSource::init(const std::string& db_path, const std::vector<LogRecord>& records) {
+    std::error_code filesystem_error;
+    std::filesystem::remove(db_path, filesystem_error);
+    storage_ = std::make_unique<LogStorage>(db_path);
+    error_ = storage_->init();
+    if (!error_.empty()) return error_;
+    storage_->import_records(records, 1000, &error_);
+    return error_;
+}
+
+std::size_t SqlLogSource::filtered_count() const {
+    return storage_ ? storage_->count_total(levels_, keyword_, module_, &error_) : 0;
+}
+
+std::vector<LogRecord> SqlLogSource::fetch_page(std::size_t offset, std::size_t limit) const {
+    return storage_ ? storage_->query_page(offset, limit, levels_, keyword_, module_, &error_)
+                    : std::vector<LogRecord>{};
+}
+
+void SqlLogSource::apply_filter(const std::set<Level>& levels, const std::string& keyword,
+                                const std::string& module) {
+    levels_ = levels; keyword_ = keyword; module_ = module;
+}
+
+void SqlLogSource::clear_filter() { levels_.clear(); keyword_.clear(); module_.clear(); }
+
+}  // namespace logmanager

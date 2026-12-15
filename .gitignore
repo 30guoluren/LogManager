@@ -4,6 +4,7 @@ build-*/
 cmake-build-*/
 .cache/
 vcpkg_installed/
+index_cache/
 
 # IDE
 .vs/
