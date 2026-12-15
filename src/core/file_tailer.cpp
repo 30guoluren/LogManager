@@ -4,6 +4,10 @@
 #include <fstream>
 #include <system_error>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -26,12 +30,10 @@ std::string identify_file(const std::filesystem::path& path) {
     return std::to_string(info.dwVolumeSerialNumber) + ":" +
            std::to_string(info.nFileIndexHigh) + ":" + std::to_string(info.nFileIndexLow);
 #else
-    std::error_code ec;
-    const auto size = std::filesystem::file_size(path, ec);
-    if (ec) return {};
-    const auto modified = std::filesystem::last_write_time(path, ec);
-    if (ec) return {};
-    return std::to_string(size) + ":" + std::to_string(modified.time_since_epoch().count());
+    struct stat info{};
+    if (stat(path.c_str(), &info) != 0) return {};
+    return std::to_string(static_cast<unsigned long long>(info.st_dev)) + ":" +
+           std::to_string(static_cast<unsigned long long>(info.st_ino));
 #endif
 }
 
