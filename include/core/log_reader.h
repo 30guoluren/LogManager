@@ -19,8 +19,8 @@ struct LoadResult {
 
 class LogReader {
 public:
-    // Decoding currently holds input bytes and converted UTF-8 text while parsing.
-    // Records retain one raw_line copy each, so large files need transient extra memory.
+    // Reads and decodes in fixed-size chunks. Parsed records still remain in the
+    // returned result, so memory is proportional to the number of records.
     static LoadResult load_file(const std::string& path,
                                 ParseFormat format = ParseFormat::Text);
     static LoadResult load_files(const std::vector<std::string>& paths,

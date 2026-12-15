@@ -21,6 +21,7 @@ struct EncodingResult {
 // data; a portable full GBK mapping would require an additional dependency.
 EncodingResult to_utf8(std::string_view raw_bytes,
                        SourceEncoding source_hint = SourceEncoding::Auto);
+SourceEncoding detect_encoding(std::string_view prefix);
 
 }  // namespace logmanager
 

@@ -150,4 +150,31 @@ EncodingResult to_utf8(std::string_view raw_bytes, SourceEncoding source_hint) {
     return result;
 }
 
+SourceEncoding detect_encoding(std::string_view prefix) {
+    if (prefix.size() >= 3 && static_cast<unsigned char>(prefix[0]) == 0xEF &&
+        static_cast<unsigned char>(prefix[1]) == 0xBB && static_cast<unsigned char>(prefix[2]) == 0xBF)
+        return SourceEncoding::Utf8;
+    if (prefix.size() >= 2 && static_cast<unsigned char>(prefix[0]) == 0xFF &&
+        static_cast<unsigned char>(prefix[1]) == 0xFE) return SourceEncoding::Utf16LE;
+    if (prefix.size() >= 2 && static_cast<unsigned char>(prefix[0]) == 0xFE &&
+        static_cast<unsigned char>(prefix[1]) == 0xFF) return SourceEncoding::Utf16BE;
+    if (valid_utf8(prefix)) return SourceEncoding::Utf8;
+    std::size_t utf8_complete_size = prefix.size();
+    while (utf8_complete_size > 0 &&
+           (static_cast<unsigned char>(prefix[utf8_complete_size - 1]) & 0xC0) == 0x80)
+        --utf8_complete_size;
+    if (utf8_complete_size < prefix.size() && utf8_complete_size > 0) {
+        const auto lead = static_cast<unsigned char>(prefix[utf8_complete_size - 1]);
+        const std::size_t expected = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC2 ? 2 : 1;
+        if (prefix.size() - (utf8_complete_size - 1) < expected &&
+            valid_utf8(prefix.substr(0, utf8_complete_size - 1))) return SourceEncoding::Utf8;
+    } else if (!prefix.empty()) {
+        const auto lead = static_cast<unsigned char>(prefix.back());
+        const std::size_t expected = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC2 ? 2 : 1;
+        if (expected > 1 && valid_utf8(prefix.substr(0, prefix.size() - 1))) return SourceEncoding::Utf8;
+    }
+    if (looks_like_gbk(prefix)) return SourceEncoding::Gbk;
+    return SourceEncoding::Utf8;
+}
+
 }  // namespace logmanager

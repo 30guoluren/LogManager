@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -44,6 +45,49 @@ TEST(LogReaderTest, ConvertsGbkLogMessagesToUtf8) {
     EXPECT_EQ(result.parse_result.records[0].message, "连接成功");
     EXPECT_EQ(result.parse_result.records[1].message, "解析警告");
     EXPECT_EQ(result.parse_result.records[2].message, "写入失败");
+}
+
+TEST(LogReaderTest, PreservesUtf8CharacterSplitAcrossReadChunk) {
+    constexpr std::size_t chunk_size = 4U * 1024U * 1024U;
+    const auto path = std::filesystem::temp_directory_path() / "logmanager_utf8_chunk_boundary.log";
+    const std::string prefix = "2026-12-14 10:00:00 [INFO] [Boundary] ";
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(output);
+        output << prefix << std::string(chunk_size - prefix.size() - 1, 'x') << "你\n"
+               << "2026-12-14 10:00:01 [INFO] [Boundary] after\n";
+    }
+    const auto loaded = LogReader::load_file(path.string());
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    ASSERT_TRUE(loaded.ok) << loaded.error_message;
+    ASSERT_EQ(loaded.parse_result.records.size(), 2U);
+    EXPECT_EQ(loaded.parse_result.records.front().message.substr(
+                  loaded.parse_result.records.front().message.size() - std::string("你").size()), "你");
+    EXPECT_EQ(loaded.parse_result.records.back().message, "after");
+    EXPECT_EQ(loaded.parse_result.error_count, 0U);
+}
+
+TEST(LogReaderTest, PreservesGbkPairSplitAcrossReadChunk) {
+    constexpr std::size_t chunk_size = 4U * 1024U * 1024U;
+    const auto path = std::filesystem::temp_directory_path() / "logmanager_gbk_chunk_boundary.log";
+    const std::string gbk_ni{"\xC4\xE3", 2};
+    const std::string prefix = "2026-12-14 10:00:00 [INFO] [Boundary] " + gbk_ni + " ";
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(output);
+        output << prefix << std::string(chunk_size - prefix.size() - 1, 'x') << gbk_ni << "\n"
+               << "2026-12-14 10:00:01 [INFO] [Boundary] after\n";
+    }
+    const auto loaded = LogReader::load_file(path.string());
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    ASSERT_TRUE(loaded.ok) << loaded.error_message;
+    ASSERT_EQ(loaded.parse_result.records.size(), 2U);
+    EXPECT_EQ(loaded.parse_result.records.front().message.substr(
+                  loaded.parse_result.records.front().message.size() - std::string("你").size()), "你");
+    EXPECT_EQ(loaded.parse_result.records.back().message, "after");
+    EXPECT_EQ(loaded.parse_result.error_count, 0U);
 }
 
 TEST(LogParserTest, ParsesValidLine) {
