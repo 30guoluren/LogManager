@@ -25,16 +25,7 @@ QVariant LogTableModel::data(const QModelIndex& index, int role) const {
     const auto& record = page_records_[row - base_offset_];
     switch (index.column()) {
     case 0: return QString::fromStdString(record.timestamp);
-    case 1:
-        switch (record.level) {
-        case logmanager::Level::trace: return QStringLiteral("TRACE");
-        case logmanager::Level::debug: return QStringLiteral("DEBUG");
-        case logmanager::Level::info: return QStringLiteral("INFO");
-        case logmanager::Level::warn: return QStringLiteral("WARN");
-        case logmanager::Level::error: return QStringLiteral("ERROR");
-        case logmanager::Level::fatal: return QStringLiteral("FATAL");
-        }
-        return {};
+    case 1: return QString::fromLatin1(logmanager::level_name(record.level));
     case 2: return QString::fromStdString(record.module);
     case 3: return QString::fromStdString(record.message);
     case 4: {

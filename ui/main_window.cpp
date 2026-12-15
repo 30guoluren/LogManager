@@ -15,7 +15,6 @@
 #include <QFile>
 #include <QTextStream>
 #include <array>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QDialog>
@@ -259,11 +258,11 @@ void MainWindow::openFile() {
     total_records_ = records_.size(); level_counts_.fill(0);
     for (const auto& rec : records_) ++level_counts_[static_cast<std::size_t>(rec.level)];
     updateModuleOptions();
-    const auto db_path = cached_db;
+    const auto db_path = cached_db; // NOLINT(performance-unnecessary-copy-initialization): captured by the detached worker.
     auto sql_source = std::make_shared<logmanager::SqlLogSource>();
     QElapsedTimer timer; timer.start();
     const auto meta_path = db_path + QStringLiteral(".source");
-    const auto records = std::move(records_);
+    auto records = std::move(records_);
     const auto count = records.size();
     open_button_->setEnabled(false);
     statusBar()->showMessage(QStringLiteral("正在索引 %1 条…").arg(count));

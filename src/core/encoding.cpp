@@ -85,20 +85,23 @@ EncodingResult to_utf8(std::string_view raw_bytes, SourceEncoding source_hint) {
             static_cast<unsigned char>(content[1]) == 0xBB && static_cast<unsigned char>(content[2]) == 0xBF) {
             result.detected = SourceEncoding::Utf8;
             content.remove_prefix(3);
-        } else if (content.size() >= 2 && static_cast<unsigned char>(content[0]) == 0xFF &&
-                   static_cast<unsigned char>(content[1]) == 0xFE) {
-            result.detected = SourceEncoding::Utf16LE; content.remove_prefix(2);
-        } else if (content.size() >= 2 && static_cast<unsigned char>(content[0]) == 0xFE &&
-                   static_cast<unsigned char>(content[1]) == 0xFF) {
-            result.detected = SourceEncoding::Utf16BE; content.remove_prefix(2);
-        } else if (valid_utf8(content)) result.detected = SourceEncoding::Utf8;
-        else if (looks_like_gbk(content)) result.detected = SourceEncoding::Gbk;
-        else {
-            result.detected = SourceEncoding::Utf8;
-            result.mapped = false;
-            result.error_message = "Input is not valid UTF-8 and has no detectable GBK byte pairs";
-            result.utf8.assign(raw_bytes);
-            return result;
+        } else {
+            const bool utf16le = content.size() >= 2 && static_cast<unsigned char>(content[0]) == 0xFF &&
+                                 static_cast<unsigned char>(content[1]) == 0xFE;
+            const bool utf16be = content.size() >= 2 && static_cast<unsigned char>(content[0]) == 0xFE &&
+                                 static_cast<unsigned char>(content[1]) == 0xFF;
+            if (utf16le || utf16be) {
+                result.detected = utf16le ? SourceEncoding::Utf16LE : SourceEncoding::Utf16BE;
+                content.remove_prefix(2);
+            } else if (valid_utf8(content)) result.detected = SourceEncoding::Utf8;
+            else if (looks_like_gbk(content)) result.detected = SourceEncoding::Gbk;
+            else {
+                result.detected = SourceEncoding::Utf8;
+                result.mapped = false;
+                result.error_message = "Input is not valid UTF-8 and has no detectable GBK byte pairs";
+                result.utf8.assign(raw_bytes);
+                return result;
+            }
         }
     }
 
@@ -108,10 +111,12 @@ EncodingResult to_utf8(std::string_view raw_bytes, SourceEncoding source_hint) {
         return result;
     }
     if (source_hint != SourceEncoding::Auto) {
-        if (result.detected == SourceEncoding::Utf16LE && content.size() >= 2 &&
-            static_cast<unsigned char>(content[0]) == 0xFF && static_cast<unsigned char>(content[1]) == 0xFE) content.remove_prefix(2);
-        else if (result.detected == SourceEncoding::Utf16BE && content.size() >= 2 &&
-                 static_cast<unsigned char>(content[0]) == 0xFE && static_cast<unsigned char>(content[1]) == 0xFF) content.remove_prefix(2);
+        const bool has_matching_bom = content.size() >= 2 &&
+            ((result.detected == SourceEncoding::Utf16LE && static_cast<unsigned char>(content[0]) == 0xFF &&
+              static_cast<unsigned char>(content[1]) == 0xFE) ||
+             (result.detected == SourceEncoding::Utf16BE && static_cast<unsigned char>(content[0]) == 0xFE &&
+              static_cast<unsigned char>(content[1]) == 0xFF));
+        if (has_matching_bom) content.remove_prefix(2);
     }
 
 #ifdef _WIN32

@@ -22,7 +22,7 @@ std::string identify_file(const std::filesystem::path& path) {
     BY_HANDLE_FILE_INFORMATION info{};
     const BOOL ok = GetFileInformationByHandle(handle, &info);
     CloseHandle(handle);
-    if (!ok) return {};
+    if (ok == FALSE) return {};
     return std::to_string(info.dwVolumeSerialNumber) + ":" +
            std::to_string(info.nFileIndexHigh) + ":" + std::to_string(info.nFileIndexLow);
 #else

@@ -16,18 +16,20 @@ namespace {
 
 class LevelFlag final : public spdlog::custom_flag_formatter {
 public:
-    void format(const spdlog::details::log_msg& message, const std::tm&,
+    void format(const spdlog::details::log_msg& message, const std::tm& tm_time,
                 spdlog::memory_buf_t& destination) override {
-        const char* name = "INFO";
+        (void)tm_time;
+        Level level = Level::info;
         switch (message.level) {
-        case spdlog::level::trace: name = "TRACE"; break;
-        case spdlog::level::debug: name = "DEBUG"; break;
-        case spdlog::level::info: name = "INFO"; break;
-        case spdlog::level::warn: name = "WARN"; break;
-        case spdlog::level::err: name = "ERROR"; break;
-        case spdlog::level::critical: name = "FATAL"; break;
+        case spdlog::level::trace: level = Level::trace; break;
+        case spdlog::level::debug: level = Level::debug; break;
+        case spdlog::level::info: level = Level::info; break;
+        case spdlog::level::warn: level = Level::warn; break;
+        case spdlog::level::err: level = Level::error; break;
+        case spdlog::level::critical: level = Level::fatal; break;
         default: break;
         }
+        const char* name = level_name(level);
         destination.append(name, name + std::char_traits<char>::length(name));
     }
 
@@ -54,21 +56,21 @@ std::shared_ptr<spdlog::logger> make_logger(const std::string& module,
 
 Logger::Logger(std::shared_ptr<spdlog::logger> logger) : logger_(std::move(logger)) {}
 
-Logger Logger::console(std::string module) {
+Logger Logger::console(const std::string& module) {
     return Logger(make_logger(module, std::make_shared<spdlog::sinks::stdout_color_sink_mt>()));
 }
 
-Logger Logger::file(std::string module, const std::string& path) {
+Logger Logger::file(const std::string& module, const std::string& path) {
     return Logger(make_logger(module, std::make_shared<spdlog::sinks::basic_file_sink_mt>(path, true)));
 }
 
-Logger Logger::rotating_file(std::string module, const std::string& path,
+Logger Logger::rotating_file(const std::string& module, const std::string& path,
                              std::size_t max_size, std::size_t max_files) {
     return Logger(make_logger(module, std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
                                         path, max_size, max_files, true)));
 }
 
-Logger Logger::async_file(std::string module, const std::string& path) {
+Logger Logger::async_file(const std::string& module, const std::string& path) {
     static std::once_flag pool_once;
     std::call_once(pool_once, [] { spdlog::init_thread_pool(8192, 1); });
     std::vector<spdlog::sink_ptr> sinks{

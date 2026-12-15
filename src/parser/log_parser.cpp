@@ -10,10 +10,8 @@
 namespace logmanager {
 namespace {
 
-constexpr std::array<std::pair<std::string_view, Level>, 6> kLevels{{
-    {"trace", Level::trace}, {"debug", Level::debug}, {"info", Level::info},
-    {"warn", Level::warn}, {"error", Level::error}, {"fatal", Level::fatal},
-}};
+constexpr std::array<Level, 6> kLevels{
+    Level::trace, Level::debug, Level::info, Level::warn, Level::error, Level::fatal};
 
 bool valid_digits(const std::string& line, std::size_t start, std::size_t count) {
     for (std::size_t i = start; i < start + count; ++i) {
@@ -28,7 +26,7 @@ bool valid_timestamp(const std::string& line) {
         line[10] != ' ' || !valid_digits(line, 11, 2) || line[13] != ':' ||
         !valid_digits(line, 14, 2) || line[16] != ':' || !valid_digits(line, 17, 2)) return false;
     const auto number = [&line](std::size_t start) {
-        return (line[start] - '0') * 10 + line[start + 1] - '0';
+        return ((line[start] - '0') * 10) + (line[start + 1] - '0');
     };
     return number(5) >= 1 && number(5) <= 12 && number(8) >= 1 && number(8) <= 31 &&
            number(11) <= 23 && number(14) <= 59 && number(17) <= 59;
@@ -38,14 +36,17 @@ std::optional<Level> parse_level(std::string value) {
     for (auto& ch : value) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     if (value == "warning") value = "warn";
     if (value == "critical") value = "fatal";
-    for (const auto& candidate : kLevels) {
-        if (candidate.first == value) return candidate.second;
+    for (const auto candidate : kLevels) {
+        std::string candidate_name = level_name(candidate);
+        for (auto& ch : candidate_name)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (candidate_name == value) return candidate;
     }
     return std::nullopt;
 }
 
 void skip_space(const std::string& text, std::size_t& pos) {
-    while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) ++pos;
+    while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos])) != 0) ++pos;
 }
 
 bool append_codepoint(std::string& out, unsigned int cp) {
@@ -68,7 +69,8 @@ bool append_codepoint(std::string& out, unsigned int cp) {
 }
 
 bool parse_json_string(const std::string& text, std::size_t& pos, std::string& out) {
-    if (pos >= text.size() || text[pos++] != '"') return false;
+    if (pos >= text.size()) return false;
+    if (text[pos++] != '"') return false;
     out.clear();
     while (pos < text.size()) {
         const char ch = text[pos++];
@@ -124,20 +126,24 @@ bool parse_json_string(const std::string& text, std::size_t& pos, std::string& o
 bool parse_json_object(const std::string& text, std::map<std::string, std::string>& fields) {
     std::size_t pos = 0;
     skip_space(text, pos);
-    if (pos >= text.size() || text[pos++] != '{') return false;
+    if (pos >= text.size()) return false;
+    if (text[pos++] != '{') return false;
     skip_space(text, pos);
     while (pos < text.size() && text[pos] != '}') {
-        std::string key, value;
+        std::string key;
+        std::string value;
         if (!parse_json_string(text, pos, key)) return false;
         skip_space(text, pos);
-        if (pos >= text.size() || text[pos++] != ':') return false;
+        if (pos >= text.size()) return false;
+        if (text[pos++] != ':') return false;
         skip_space(text, pos);
         if (!parse_json_string(text, pos, value) || !fields.emplace(key, value).second) return false;
         skip_space(text, pos);
         if (pos < text.size() && text[pos] == ',') { ++pos; skip_space(text, pos); continue; }
         break;
     }
-    if (pos >= text.size() || text[pos++] != '}') return false;
+    if (pos >= text.size()) return false;
+    if (text[pos++] != '}') return false;
     skip_space(text, pos);
     return pos == text.size();
 }
@@ -311,7 +317,10 @@ std::optional<LogRecord> LogParser::parse_line(const std::string& line,
     std::smatch matches;
     if (!std::regex_match(line, matches, compiled->expression)) return std::nullopt;
 
-    std::string timestamp, level_text = "INFO", module = "-", message;
+    std::string timestamp;
+    std::string level_text = "INFO";
+    std::string module = "-";
+    std::string message;
     for (const auto& mapping : format.mapping) {
         const auto value = matches[compiled->capture_indices.at(mapping.first)].str();
         if (mapping.second == "timestamp") timestamp = value;

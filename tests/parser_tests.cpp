@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -13,6 +14,14 @@ using logmanager::Level;
 using logmanager::LogFilter;
 using logmanager::LogParser;
 using logmanager::LogReader;
+
+TEST(LogRecordTest, LevelNamesMatchStableLogLiterals) {
+    const std::array<std::pair<Level, const char*>, 6> expected{{
+        {Level::trace, "TRACE"}, {Level::debug, "DEBUG"}, {Level::info, "INFO"},
+        {Level::warn, "WARN"}, {Level::error, "ERROR"}, {Level::fatal, "FATAL"},
+    }};
+    for (const auto& [level, name] : expected) EXPECT_STREQ(logmanager::level_name(level), name);
+}
 
 TEST(LogReaderTest, ReadsSampleFile) {
     const auto result = LogReader::load_file(std::string(TESTDATA_DIR) + "/sample.log");

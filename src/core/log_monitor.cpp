@@ -58,7 +58,7 @@ void LogMonitor::stop() {
 
 double LogMonitor::average_append_latency_ms() const noexcept {
     const auto batches = append_batches_.load();
-    return batches ? static_cast<double>(append_latency_us_.load()) / batches / 1000.0 : 0.0;
+    return batches != 0 ? static_cast<double>(append_latency_us_.load()) / batches / 1000.0 : 0.0;
 }
 
 std::size_t LogMonitor::capture_latency_sample_count() const noexcept {

@@ -35,18 +35,6 @@ std::optional<logmanager::Level> parse_level(const std::string& text) {
     return std::nullopt;
 }
 
-const char* level_name(logmanager::Level level) {
-    switch (level) {
-    case logmanager::Level::trace: return "TRACE";
-    case logmanager::Level::debug: return "DEBUG";
-    case logmanager::Level::info: return "INFO";
-    case logmanager::Level::warn: return "WARN";
-    case logmanager::Level::error: return "ERROR";
-    case logmanager::Level::fatal: return "FATAL";
-    }
-    return "INFO";
-}
-
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -211,7 +199,7 @@ int main(int argc, char* argv[]) {
         std::ofstream output(argv[5], std::ios::trunc);
         if (!output) { std::cerr << "Unable to create archive output\n"; return 1; }
         for (const auto& record : records) {
-            output << record.timestamp << " [" << level_name(record.level) << "] [" << record.module << "] " << record.message << '\n';
+            output << record.timestamp << " [" << logmanager::level_name(record.level) << "] [" << record.module << "] " << record.message << '\n';
         }
         output.flush();
         if (!output) { std::cerr << "Unable to write archive output\n"; return 1; }
@@ -288,8 +276,10 @@ int main(int argc, char* argv[]) {
         std::vector<logmanager::LogRecord> all_records;
         std::size_t total_parse_errors = 0;
         for (const auto& path : paths) {
-            const auto selected_format = format_option == "auto" ? logmanager::detect_format(path) :
-                (format_option == "json" ? logmanager::ParseFormat::Json : format_option == "csv" ? logmanager::ParseFormat::Csv : logmanager::ParseFormat::Text);
+            logmanager::ParseFormat selected_format = logmanager::ParseFormat::Text;
+            if (format_option == "auto") selected_format = logmanager::detect_format(path);
+            else if (format_option == "json") selected_format = logmanager::ParseFormat::Json;
+            else if (format_option == "csv") selected_format = logmanager::ParseFormat::Csv;
             logmanager::ParseResult parsed;
             if (!regex_pattern.empty()) {
                 std::ifstream in(path, std::ios::binary);
@@ -332,5 +322,5 @@ int main(int argc, char* argv[]) {
     QApplication application(argc, argv);
     MainWindow window;
     window.show();
-    return application.exec();
+    return QApplication::exec();
 }

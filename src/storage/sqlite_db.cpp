@@ -47,7 +47,8 @@ std::string SqliteDb::exec(const std::string& sql) {
     if (!db_) return error();
     char* message = nullptr;
     const int rc = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, &message);
-    std::string result = rc == SQLITE_OK ? std::string{} : (message ? message : sqlite3_errmsg(db_));
+    std::string result;
+    if (rc != SQLITE_OK) result = message != nullptr ? message : sqlite3_errmsg(db_);
     sqlite3_free(message);
     return result;
 }
@@ -65,7 +66,12 @@ std::string SqliteDb::query(const std::string& sql, const std::vector<SqlValue>&
     if (rc != SQLITE_OK) return error();
     Statement statement(raw);
     for (std::size_t i = 0; i < bindings.size(); ++i) { const auto err = statement.bind(static_cast<int>(i + 1), bindings[i]); if (!err.empty()) return err; }
-    while ((rc = statement.step()) == SQLITE_ROW) { std::vector<SqlValue> row; for (int col = 0; col < statement.columns(); ++col) row.push_back(statement.value(col)); rows.push_back(std::move(row)); }
+    while ((rc = statement.step()) == SQLITE_ROW) {
+        std::vector<SqlValue> row;
+        row.reserve(static_cast<std::size_t>(statement.columns()));
+        for (int col = 0; col < statement.columns(); ++col) row.push_back(statement.value(col));
+        rows.push_back(std::move(row));
+    }
     return rc == SQLITE_DONE ? std::string{} : error();
 }
 
