@@ -19,12 +19,17 @@ public:
                       const std::string& module) override;
     void clear_filter() override;
     const std::string& error() const noexcept { return error_; }
+    std::vector<std::string> modules() const;
+    std::size_t count_query_calls() const noexcept { return count_query_calls_; }
 private:
     std::unique_ptr<LogStorage> storage_;
     std::set<Level> levels_;
     std::string keyword_;
     std::string module_;
     mutable std::string error_;
+    mutable std::size_t cached_count_ = 0;
+    mutable bool count_valid_ = false;
+    mutable std::size_t count_query_calls_ = 0;
 };
 
 }  // namespace logmanager

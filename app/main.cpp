@@ -45,6 +45,32 @@ const char* level_name(logmanager::Level level) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 3 && std::string(argv[1]) == "--open-bench") {
+        using Clock = std::chrono::steady_clock;
+        const auto t0 = Clock::now();
+        auto loaded = logmanager::LogReader::load_file(argv[2], logmanager::detect_format(argv[2]));
+        const auto t1 = Clock::now();
+        if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }
+        std::filesystem::create_directories("index_cache");
+        const auto db = (std::filesystem::path("index_cache") / "open_bench.db").string();
+        logmanager::SqlLogSource source;
+        auto error = source.init(db, loaded.parse_result.records);
+        const auto t2 = Clock::now();
+        if (!error.empty()) { std::cerr << error << '\n'; return 1; }
+        source.apply_filter({}, {}, {});
+        const auto count = source.filtered_count();
+        const auto t3 = Clock::now();
+        const auto page = source.fetch_page(0, 64);
+        const auto t4 = Clock::now();
+        volatile std::size_t rows = 0;
+        for (int i=0;i<50;++i) rows = source.filtered_count();
+        const auto t5 = Clock::now();
+        auto ms=[](auto a,auto b){return std::chrono::duration_cast<std::chrono::milliseconds>(b-a).count();};
+        std::cout << "Read+parse ms: " << ms(t0,t1) << "\nImport ms: " << ms(t1,t2)
+                  << "\nInitial count ms: " << ms(t2,t3) << "\nFirst fetch ms: " << ms(t3,t4)
+                  << "\n50 rowCount ms: " << ms(t4,t5) << "\nRows: " << count << " page: " << page.size() << "\n";
+        return rows == count ? 0 : 1;
+    }
     if (argc == 6 && std::string(argv[1]) == "--archive") {
         auto loaded = logmanager::LogReader::load_file(argv[2], logmanager::detect_format(argv[2]));
         if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }

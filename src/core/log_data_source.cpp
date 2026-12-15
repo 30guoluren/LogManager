@@ -25,4 +25,10 @@ void MemoryLogSource::apply_filter(const std::set<Level>& levels, const std::str
 
 void MemoryLogSource::clear_filter() { filtered_ = records_; }
 
+std::vector<std::string> MemoryLogSource::modules() const {
+    std::set<std::string> unique;
+    for (const auto& record : records_) unique.insert(record.module);
+    return {unique.begin(), unique.end()};
+}
+
 }  // namespace logmanager

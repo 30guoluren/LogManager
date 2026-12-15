@@ -18,6 +18,7 @@ class QLabel;
 class LogTableModel;
 class QTableView;
 class QTimer;
+class QToolButton;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -41,6 +42,7 @@ private:
     QComboBox* module_combo_;
     QLabel* statistics_;
     QTimer* search_timer_;
+    QToolButton* open_button_;
     std::vector<logmanager::LogRecord> records_;
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;

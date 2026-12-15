@@ -31,6 +31,7 @@ public:
                       const std::string& module) override;
     void clear_filter() override;
     const std::vector<LogRecord>& records() const noexcept { return records_; }
+    std::vector<std::string> modules() const;
 
 private:
     std::vector<LogRecord> records_;

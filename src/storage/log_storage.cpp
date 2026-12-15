@@ -184,6 +184,15 @@ std::size_t LogStorage::count_total(const std::set<Level>& levels, const std::st
     return message.empty() && !rows.empty() ? static_cast<std::size_t>(std::get<std::int64_t>(rows[0][0])) : 0;
 }
 
+std::vector<std::string> LogStorage::distinct_modules(std::string* error) const {
+    std::vector<std::vector<SqlValue>> rows;
+    const auto message = db_->query("SELECT DISTINCT module FROM logs ORDER BY module", {}, rows);
+    std::vector<std::string> result;
+    if (message.empty()) for (const auto& row : rows) result.push_back(std::get<std::string>(row[0]));
+    if (error) *error = message;
+    return result;
+}
+
 std::vector<LogRecord> LogStorage::query_page(std::size_t offset, std::size_t limit,
                                               const std::set<Level>& levels, const std::string& keyword,
                                               const std::string& module, std::string* error) const {

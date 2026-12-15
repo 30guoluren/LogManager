@@ -28,11 +28,14 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTimer>
+#include <QMetaObject>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <sstream>
 
 #include <set>
 #include <utility>
+#include <thread>
 
 namespace {
 constexpr int kSearchDebounceIntervalMs = 200;
@@ -57,7 +60,8 @@ MainWindow::MainWindow(QWidget* parent)
     resize(1000, 650);
 
     auto* toolbar = addToolBar(QStringLiteral("工具栏"));
-    auto* open_button = new QToolButton(toolbar);
+    open_button_ = new QToolButton(toolbar);
+    auto* open_button = open_button_;
     open_button->setText(QStringLiteral("打开文件"));
     toolbar->addWidget(open_button);
     connect(open_button, &QToolButton::clicked, this, &MainWindow::openFile);
@@ -187,23 +191,34 @@ void MainWindow::openFile() {
     auto sql_source = std::make_shared<logmanager::SqlLogSource>();
     QElapsedTimer timer; timer.start();
     const auto meta_path = db_path + QStringLiteral(".source");
-    const auto index_error = sql_source->init(QFile::encodeName(db_path).toStdString(), records_);
-    const auto elapsed = timer.elapsed();
-    if (index_error.empty()) {
-        data_source_ = sql_source;
-        QFile meta_out(meta_path);
-        if (meta_out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            meta_out.write(QStringLiteral("%1|%2").arg(QString::fromStdString(source_path)).arg(source_mtime).toUtf8());
-        }
-        statusBar()->showMessage(QStringLiteral("已索引 %1 条 (%2 ms)").arg(total_records_).arg(elapsed));
-        records_.clear(); records_.shrink_to_fit();
-    } else {
-        data_source_ = std::make_shared<logmanager::MemoryLogSource>(records_);
-        statusBar()->showMessage(QStringLiteral("SQLite 索引失败，使用内存数据源: %1").arg(QString::fromStdString(index_error)));
-    }
-    model_->setDataSource(data_source_);
-    applyFilters();
-    if (failures) statusBar()->showMessage(QStringLiteral("%1 个文件失败").arg(failures));
+    const auto records = std::move(records_);
+    const auto count = records.size();
+    open_button_->setEnabled(false);
+    statusBar()->showMessage(QStringLiteral("正在索引 %1 条…").arg(count));
+    QPointer<MainWindow> guard(this);
+    std::thread([guard, sql_source, records, db_path, meta_path, source_path, source_mtime, count, timer]() mutable {
+        const auto index_error = sql_source->init(QFile::encodeName(db_path).toStdString(), records);
+        const auto elapsed = timer.elapsed();
+        if (!guard) return;
+        QMetaObject::invokeMethod(guard, [guard, sql_source, records=std::move(records), index_error, db_path, meta_path, source_path, source_mtime, count, elapsed]() mutable {
+            if (!guard) return;
+            guard->open_button_->setEnabled(true);
+            if (index_error.empty()) {
+                QFile meta_out(meta_path);
+                if (meta_out.open(QIODevice::WriteOnly | QIODevice::Truncate)) meta_out.write(QStringLiteral("%1|%2").arg(QString::fromStdString(source_path)).arg(source_mtime).toUtf8());
+                guard->data_source_ = sql_source;
+                guard->records_.clear(); guard->total_records_=count;
+                guard->statusBar()->showMessage(QStringLiteral("已索引 %1 条 (%2 ms)").arg(count).arg(elapsed));
+            } else {
+                guard->records_ = records;
+                guard->data_source_ = std::make_shared<logmanager::MemoryLogSource>(std::move(records));
+                guard->statusBar()->showMessage(QStringLiteral("SQLite 索引失败，使用内存数据源: %1").arg(QString::fromStdString(index_error)));
+            }
+            guard->model_->setDataSource(guard->data_source_);
+            guard->updateModuleOptions(); guard->applyFilters();
+        }, Qt::QueuedConnection);
+    }).detach();
+    if (failures) statusBar()->showMessage(QStringLiteral("%1 个文件失败；正在索引 %2 条…").arg(failures).arg(count));
 }
 
 void MainWindow::archiveCleanup() {
@@ -246,10 +261,10 @@ void MainWindow::archiveCleanup() {
 void MainWindow::updateModuleOptions() {
     const auto previous = module_combo_->currentData().toString();
     std::set<QString> modules;
-    const auto& records = records_;
-    for (const auto& record : records) {
-        modules.insert(QString::fromStdString(record.module));
-    }
+    if (auto memory = std::dynamic_pointer_cast<logmanager::MemoryLogSource>(data_source_))
+        for (const auto& module : memory->modules()) modules.insert(QString::fromStdString(module));
+    else if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_))
+        for (const auto& module : sql->modules()) modules.insert(QString::fromStdString(module));
 
     module_combo_->blockSignals(true);
     module_combo_->clear();

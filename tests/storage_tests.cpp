@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 #include "storage/log_storage.h"
+#include "storage/sql_log_source.h"
 #include "parser/log_filter.h"
 
 #include <cstdio>
@@ -22,6 +23,7 @@ namespace {
 std::string test_db_path() {
     return ":memory:";
 }
+
 std::vector<logmanager::LogRecord> fixture_records() {
     std::vector<logmanager::LogRecord> records;
     for (int i = 0; i < 1000; ++i) {
@@ -35,6 +37,15 @@ std::vector<logmanager::LogRecord> fixture_records() {
     }
     return records;
 }
+}
+
+TEST(StorageTest, SqlSourceCachesFilteredCount) {
+    logmanager::SqlLogSource source;
+    ASSERT_TRUE(source.init(":memory:", fixture_records()).empty());
+    EXPECT_EQ(source.filtered_count(), 1000U);
+    const auto queries = source.count_query_calls();
+    EXPECT_EQ(source.filtered_count(), 1000U);
+    EXPECT_EQ(source.count_query_calls(), queries);
 }
 
 TEST(StorageTest, ImportAndQuery) {

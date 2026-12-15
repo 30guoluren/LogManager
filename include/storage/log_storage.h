@@ -36,6 +36,7 @@ public:
                               std::string* error, std::size_t commit_batch = 5000);
     std::size_t count_total(const std::set<Level>& levels = {}, const std::string& keyword = {},
                             const std::string& module = {}, std::string* error = nullptr) const;
+    std::vector<std::string> distinct_modules(std::string* error = nullptr) const;
     std::vector<LogRecord> query_page(std::size_t offset, std::size_t limit,
                                      const std::set<Level>& levels = {}, const std::string& keyword = {},
                                      const std::string& module = {}, std::string* error = nullptr) const;
