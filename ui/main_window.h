@@ -6,6 +6,8 @@
 #include <QMainWindow>
 
 #include <vector>
+#include <optional>
+#include "parser/log_format.h"
 
 class QComboBox;
 class QLineEdit;
@@ -34,6 +36,9 @@ private:
     QComboBox* module_combo_;
     QLabel* statistics_;
     std::vector<logmanager::LogRecord> records_;
+    std::vector<std::string> opened_paths_;
+    std::size_t parse_error_count_ = 0;
+    std::optional<logmanager::RegexFormat> regex_format_;
 };
 
 #endif  // LOGMANAGER_UI_MAIN_WINDOW_H

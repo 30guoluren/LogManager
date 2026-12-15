@@ -2,6 +2,13 @@
 
 #include <gtest/gtest.h>
 
+TEST(FormatDetectionTest, DetectsJsonCsvAndDefaultsToText) {
+    EXPECT_EQ(logmanager::detect_format("trace.JSON"), logmanager::ParseFormat::Json);
+    EXPECT_EQ(logmanager::detect_format("trace.csv"), logmanager::ParseFormat::Csv);
+    EXPECT_EQ(logmanager::detect_format("trace.log"), logmanager::ParseFormat::Text);
+    EXPECT_EQ(logmanager::detect_format("trace"), logmanager::ParseFormat::Text);
+}
+
 #include <fstream>
 #include <string>
 

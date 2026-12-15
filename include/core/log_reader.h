@@ -13,6 +13,7 @@ struct LoadResult {
     std::string error_message;
     ParseResult parse_result;
     std::vector<std::string> errors;
+    // True when at least one file loaded but a file or one or more lines failed.
     bool partial_success = false;
 };
 

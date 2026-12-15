@@ -1,13 +1,19 @@
 ﻿#include "main_window.h"
 
 #include "core/log_reader.h"
+#include "core/encoding.h"
 #include "log_table_model.h"
 #include "parser/log_filter.h"
+#include "parser/log_format.h"
 
 #include <QComboBox>
 #include <array>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -15,6 +21,8 @@
 #include <QTableView>
 #include <QToolBar>
 #include <QToolButton>
+#include <QVBoxLayout>
+#include <sstream>
 
 #include <set>
 #include <utility>
@@ -31,17 +39,49 @@ MainWindow::MainWindow(QWidget* parent)
     open_button->setText(QStringLiteral("打开文件"));
     toolbar->addWidget(open_button);
     connect(open_button, &QToolButton::clicked, this, &MainWindow::openFile);
+    auto* regex_button = new QToolButton(toolbar);
+    regex_button->setText(QStringLiteral("高级格式"));
+    toolbar->addWidget(regex_button);
+    connect(regex_button, &QToolButton::clicked, this, [this] {
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("高级正则格式"));
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* pattern = new QLineEdit(&dialog);
+        pattern->setPlaceholderText(QStringLiteral("(?P<timestamp>...)\\|(?P<level>...)\\|(?P<module>...)\\|(?P<message>...)"));
+        if (regex_format_) pattern->setText(QString::fromStdString(regex_format_->regex_pattern));
+        layout->addWidget(pattern);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        if (dialog.exec() != QDialog::Accepted) return;
+        logmanager::RegexFormat candidate{pattern->text().toStdString(), {{"timestamp","timestamp"},{"level","level"},{"module","module"},{"message","message"}}};
+        if (const auto error = logmanager::LogParser::validate_regex_format(candidate)) { statusBar()->showMessage(QString::fromStdString(*error)); return; }
+        regex_format_ = std::move(candidate);
+        records_.clear(); parse_error_count_ = 0;
+        for (const auto& path : opened_paths_) {
+            QFile file(QString::fromLocal8Bit(path.c_str()));
+            if (!file.open(QIODevice::ReadOnly)) continue;
+            const auto decoded = logmanager::to_utf8(file.readAll().toStdString());
+            if (!decoded.mapped) continue;
+            std::istringstream stream(decoded.utf8);
+            auto result = logmanager::LogParser::parse_stream(stream, *regex_format_);
+            parse_error_count_ += result.error_count;
+            for (auto& record : result.records) { record.source_file = path; records_.push_back(std::move(record)); }
+        }
+        updateModuleOptions(); applyFilters();
+    });
 
     search_edit_->setPlaceholderText(QStringLiteral("搜索模块或消息"));
     search_edit_->setClearButtonEnabled(true);
     toolbar->addWidget(search_edit_);
     level_combo_->addItem(QStringLiteral("全部等级"), -1);
-    level_combo_->addItem(QStringLiteral("TRACE"), static_cast<int>(logmanager::Level::trace));
-    level_combo_->addItem(QStringLiteral("DEBUG"), static_cast<int>(logmanager::Level::debug));
-    level_combo_->addItem(QStringLiteral("INFO"), static_cast<int>(logmanager::Level::info));
-    level_combo_->addItem(QStringLiteral("WARN"), static_cast<int>(logmanager::Level::warn));
-    level_combo_->addItem(QStringLiteral("ERROR"), static_cast<int>(logmanager::Level::error));
-    level_combo_->addItem(QStringLiteral("FATAL"), static_cast<int>(logmanager::Level::fatal));
+    level_combo_->addItem(QStringLiteral("TRACE 及以上"), static_cast<int>(logmanager::Level::trace));
+    level_combo_->addItem(QStringLiteral("DEBUG 及以上"), static_cast<int>(logmanager::Level::debug));
+    level_combo_->addItem(QStringLiteral("INFO 及以上"), static_cast<int>(logmanager::Level::info));
+    level_combo_->addItem(QStringLiteral("WARN 及以上"), static_cast<int>(logmanager::Level::warn));
+    level_combo_->addItem(QStringLiteral("ERROR 及以上"), static_cast<int>(logmanager::Level::error));
+    level_combo_->addItem(QStringLiteral("FATAL 及以上"), static_cast<int>(logmanager::Level::fatal));
     toolbar->addWidget(level_combo_);
     module_combo_->addItem(QStringLiteral("全部模块"), QString{});
     toolbar->addWidget(module_combo_);
@@ -63,21 +103,35 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 void MainWindow::openFile() {
-    const auto path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("打开日志文件"), {}, QStringLiteral("日志文件 (*.log *.txt);;所有文件 (*)"));
-    if (path.isEmpty()) {
+    const auto paths = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("打开日志文件"), {}, QStringLiteral("日志文件 (*.log *.txt *.json *.csv);;所有文件 (*)"));
+    if (paths.isEmpty()) {
         return;
     }
-
-    auto result = logmanager::LogReader::load_file(QFile::encodeName(path).toStdString());
-    if (!result.ok) {
-        statusBar()->showMessage(QString::fromStdString(result.error_message));
-        return;
+    records_.clear();
+    opened_paths_.clear();
+    parse_error_count_ = 0;
+    int failures = 0;
+    for (const auto& path : paths) {
+        const auto native_path = QFile::encodeName(path).toStdString();
+        opened_paths_.push_back(native_path);
+        auto result = logmanager::LogReader::load_file(native_path, regex_format_ ? logmanager::ParseFormat::Text : logmanager::detect_format(native_path));
+        if (!result.ok) { ++failures; continue; }
+        if (regex_format_) {
+            QFile file(path); if (!file.open(QIODevice::ReadOnly)) { ++failures; continue; }
+            const auto decoded = logmanager::to_utf8(file.readAll().toStdString());
+            std::istringstream stream(decoded.utf8);
+            result.parse_result = logmanager::LogParser::parse_stream(stream, *regex_format_);
+            for (auto& rec : result.parse_result.records) rec.source_file = native_path;
+        }
+        parse_error_count_ += result.parse_result.error_count;
+        records_.insert(records_.end(),
+                        std::make_move_iterator(result.parse_result.records.begin()),
+                        std::make_move_iterator(result.parse_result.records.end()));
     }
-
-    records_ = std::move(result.parse_result.records);
     updateModuleOptions();
     applyFilters();
+    if (failures) statusBar()->showMessage(QStringLiteral("%1 个文件失败").arg(failures));
 }
 
 void MainWindow::updateModuleOptions() {
@@ -121,6 +175,7 @@ void MainWindow::updateStatistics(const std::vector<logmanager::LogRecord>& filt
         QStringLiteral("总行数 %1 | 当前 %2 | TRACE %3 DEBUG %4 INFO %5 WARN %6 ERROR %7 FATAL %8")
             .arg(static_cast<qulonglong>(records_.size()))
             .arg(static_cast<qulonglong>(filtered.size()))
-            .arg(counts[0]).arg(counts[1]).arg(counts[2]).arg(counts[3]).arg(counts[4]).arg(counts[5]));
+            .arg(counts[0]).arg(counts[1]).arg(counts[2]).arg(counts[3]).arg(counts[4]).arg(counts[5]) +
+            QStringLiteral(" | 解析错误 %1").arg(static_cast<qulonglong>(parse_error_count_)));
 }
 

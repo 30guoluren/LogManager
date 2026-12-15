@@ -97,6 +97,21 @@ bool parse_json_string(const std::string& text, std::size_t& pos, std::string& o
                 else if (digit >= 'A' && digit <= 'F') cp |= static_cast<unsigned int>(digit - 'A' + 10);
                 else return false;
             }
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+                if (pos + 6 > text.size() || text[pos] != '\\' || text[pos + 1] != 'u') return false;
+                pos += 2;
+                unsigned int low = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const char digit = text[pos++];
+                    low <<= 4;
+                    if (digit >= '0' && digit <= '9') low |= static_cast<unsigned int>(digit - '0');
+                    else if (digit >= 'a' && digit <= 'f') low |= static_cast<unsigned int>(digit - 'a' + 10);
+                    else if (digit >= 'A' && digit <= 'F') low |= static_cast<unsigned int>(digit - 'A' + 10);
+                    else return false;
+                }
+                if (low < 0xDC00 || low > 0xDFFF) return false;
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+            } else if (cp >= 0xDC00 && cp <= 0xDFFF) return false;
             if (!append_codepoint(out, cp)) return false;
             break;
         }
@@ -244,7 +259,7 @@ std::optional<LogRecord> LogParser::parse_line(const std::string& line, ParseFor
     }
     if (format == ParseFormat::Csv) {
         const auto fields = parse_csv_row(line);
-        if (!fields || fields->size() < 4) return std::nullopt;
+        if (!fields || fields->size() != 4) return std::nullopt;
         return make_record((*fields)[0], (*fields)[1], (*fields)[2], (*fields)[3], line);
     }
 

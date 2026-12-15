@@ -47,6 +47,10 @@ LoadResult LogReader::load_files(const std::vector<std::string>& paths, ParseFor
         }
         ++successful_files;
         combined.parse_result.error_count += loaded.parse_result.error_count;
+        if (loaded.parse_result.error_count > 0) {
+            combined.errors.push_back(path + ": " + std::to_string(loaded.parse_result.error_count) +
+                                      " line(s) failed to parse");
+        }
         combined.parse_result.records.insert(
             combined.parse_result.records.end(),
             std::make_move_iterator(loaded.parse_result.records.begin()),

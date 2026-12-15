@@ -29,3 +29,27 @@ TEST(LogReaderMultiTest, MergesFilesAndReportsMissingPathWithoutStopping) {
     EXPECT_EQ(first_count, 5U);
     EXPECT_EQ(second_count, 5U);
 }
+
+TEST(LogReaderMultiTest, ReportsLineParseFailuresAndKeepsSuccessfulFile) {
+    const std::string path = std::string(TESTDATA_DIR) + "/sample.csv";
+    const auto result = logmanager::LogReader::load_files({path}, logmanager::ParseFormat::Csv);
+
+    ASSERT_TRUE(result.ok);
+    EXPECT_TRUE(result.partial_success);
+    EXPECT_EQ(result.parse_result.error_count, 2U);
+    ASSERT_EQ(result.errors.size(), 1U);
+    EXPECT_NE(result.errors.front().find(path), std::string::npos);
+    EXPECT_NE(result.errors.front().find("2"), std::string::npos);
+}
+
+TEST(LogReaderMultiTest, HasNoErrorsForAllNormalFiles) {
+    const std::string first = std::string(TESTDATA_DIR) + "/multi/sample_a.log";
+    const std::string second = std::string(TESTDATA_DIR) + "/multi/sample_b.log";
+    const auto result = logmanager::LogReader::load_files(
+        {first, second}, logmanager::ParseFormat::Text);
+
+    ASSERT_TRUE(result.ok);
+    EXPECT_FALSE(result.partial_success);
+    EXPECT_TRUE(result.errors.empty());
+    EXPECT_EQ(result.parse_result.error_count, 0U);
+}
