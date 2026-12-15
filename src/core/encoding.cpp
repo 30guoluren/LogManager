@@ -1,0 +1,148 @@
+﻿#include "core/encoding.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace logmanager {
+namespace {
+
+bool valid_utf8(std::string_view text) {
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        if (lead <= 0x7F) { ++i; continue; }
+        std::size_t count = 0;
+        std::uint32_t codepoint = 0;
+        if (lead >= 0xC2 && lead <= 0xDF) { count = 2; codepoint = lead & 0x1F; }
+        else if (lead >= 0xE0 && lead <= 0xEF) { count = 3; codepoint = lead & 0x0F; }
+        else if (lead >= 0xF0 && lead <= 0xF4) { count = 4; codepoint = lead & 0x07; }
+        else return false;
+        if (i + count > text.size()) return false;
+        for (std::size_t j = 1; j < count; ++j) {
+            const auto byte = static_cast<unsigned char>(text[i + j]);
+            if ((byte & 0xC0) != 0x80) return false;
+            codepoint = (codepoint << 6) | (byte & 0x3F);
+        }
+        if ((count == 3 && codepoint < 0x800) || (count == 4 && codepoint < 0x10000) ||
+            codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) return false;
+        i += count;
+    }
+    return true;
+}
+
+bool looks_like_gbk(std::string_view bytes) {
+    bool has_pair = false;
+    for (std::size_t i = 0; i < bytes.size();) {
+        const auto lead = static_cast<unsigned char>(bytes[i]);
+        if (lead < 0x80) { ++i; continue; }
+        if (lead >= 0x81 && lead <= 0xFE && i + 1 < bytes.size()) {
+            const auto trail = static_cast<unsigned char>(bytes[i + 1]);
+            if (trail >= 0x40 && trail <= 0xFE && trail != 0x7F) {
+                has_pair = true;
+                i += 2;
+                continue;
+            }
+        }
+        ++i;
+    }
+    return has_pair;
+}
+
+#ifdef _WIN32
+bool codepage_to_utf8(std::string_view bytes, unsigned int codepage, std::string& output) {
+    if (bytes.empty()) { output.clear(); return true; }
+    const int wide_size = MultiByteToWideChar(codepage, MB_ERR_INVALID_CHARS, bytes.data(),
+                                               static_cast<int>(bytes.size()), nullptr, 0);
+    if (wide_size <= 0) return false;
+    std::wstring wide(static_cast<std::size_t>(wide_size), L'\0');
+    if (MultiByteToWideChar(codepage, MB_ERR_INVALID_CHARS, bytes.data(),
+                            static_cast<int>(bytes.size()), wide.data(), wide_size) != wide_size) return false;
+    const int utf8_size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_size,
+                                               nullptr, 0, nullptr, nullptr);
+    if (utf8_size <= 0) return false;
+    output.resize(static_cast<std::size_t>(utf8_size));
+    return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), wide_size,
+                               output.data(), utf8_size, nullptr, nullptr) == utf8_size;
+}
+#endif
+
+}  // namespace
+
+EncodingResult to_utf8(std::string_view raw_bytes, SourceEncoding source_hint) {
+    EncodingResult result;
+    result.detected = source_hint;
+    std::string_view content = raw_bytes;
+    if (source_hint == SourceEncoding::Auto) {
+        if (content.size() >= 3 && static_cast<unsigned char>(content[0]) == 0xEF &&
+            static_cast<unsigned char>(content[1]) == 0xBB && static_cast<unsigned char>(content[2]) == 0xBF) {
+            result.detected = SourceEncoding::Utf8;
+            content.remove_prefix(3);
+        } else if (content.size() >= 2 && static_cast<unsigned char>(content[0]) == 0xFF &&
+                   static_cast<unsigned char>(content[1]) == 0xFE) {
+            result.detected = SourceEncoding::Utf16LE; content.remove_prefix(2);
+        } else if (content.size() >= 2 && static_cast<unsigned char>(content[0]) == 0xFE &&
+                   static_cast<unsigned char>(content[1]) == 0xFF) {
+            result.detected = SourceEncoding::Utf16BE; content.remove_prefix(2);
+        } else if (valid_utf8(content)) result.detected = SourceEncoding::Utf8;
+        else if (looks_like_gbk(content)) result.detected = SourceEncoding::Gbk;
+        else {
+            result.detected = SourceEncoding::Utf8;
+            result.mapped = false;
+            result.error_message = "Input is not valid UTF-8 and has no detectable GBK byte pairs";
+            result.utf8.assign(raw_bytes);
+            return result;
+        }
+    }
+
+    if (result.detected == SourceEncoding::Utf8) {
+        if (valid_utf8(content)) result.utf8.assign(content);
+        else { result.mapped = false; result.error_message = "Invalid UTF-8 byte sequence"; result.utf8.assign(raw_bytes); }
+        return result;
+    }
+    if (source_hint != SourceEncoding::Auto) {
+        if (result.detected == SourceEncoding::Utf16LE && content.size() >= 2 &&
+            static_cast<unsigned char>(content[0]) == 0xFF && static_cast<unsigned char>(content[1]) == 0xFE) content.remove_prefix(2);
+        else if (result.detected == SourceEncoding::Utf16BE && content.size() >= 2 &&
+                 static_cast<unsigned char>(content[0]) == 0xFE && static_cast<unsigned char>(content[1]) == 0xFF) content.remove_prefix(2);
+    }
+
+#ifdef _WIN32
+    if (result.detected == SourceEncoding::Gbk) {
+        if (codepage_to_utf8(content, 936, result.utf8)) return result;
+    } else if (result.detected == SourceEncoding::Utf16LE || result.detected == SourceEncoding::Utf16BE) {
+        if (content.size() % 2 == 0) {
+            std::wstring wide;
+            wide.reserve(content.size() / 2);
+            for (std::size_t i = 0; i < content.size(); i += 2) {
+                const auto a = static_cast<unsigned char>(content[i]);
+                const auto b = static_cast<unsigned char>(content[i + 1]);
+                const auto unit = result.detected == SourceEncoding::Utf16LE
+                    ? static_cast<unsigned short>(a | (b << 8))
+                    : static_cast<unsigned short>((a << 8) | b);
+                wide.push_back(static_cast<wchar_t>(unit));
+            }
+            const int needed = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(),
+                                                    static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+            if (needed > 0) {
+                result.utf8.resize(static_cast<std::size_t>(needed));
+                if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), static_cast<int>(wide.size()),
+                                        result.utf8.data(), needed, nullptr, nullptr) == needed) return result;
+            }
+        }
+    }
+#endif
+    result.mapped = false;
+    result.error_message = "Unable to convert detected source encoding to UTF-8 on this platform or for these bytes";
+    result.utf8.assign(raw_bytes);
+    return result;
+}
+
+}  // namespace logmanager

@@ -1,0 +1,5 @@
+﻿2026-12-11 16:00:00 [INFO] [Beta] Beta event 0
+2026-12-11 16:00:01 [WARN] [Beta] Beta event 1
+2026-12-11 16:00:02 [ERROR] [Beta] Beta event 2
+2026-12-11 16:00:03 [DEBUG] [Beta] Beta event 3
+2026-12-11 16:00:04 [FATAL] [Beta] Beta event 4

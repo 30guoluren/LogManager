@@ -1,0 +1,5 @@
+﻿2026-12-11 15:00:00 [INFO] [Alpha] Alpha event 0
+2026-12-11 15:00:01 [WARN] [Alpha] Alpha event 1
+2026-12-11 15:00:02 [ERROR] [Alpha] Alpha event 2
+2026-12-11 15:00:03 [DEBUG] [Alpha] Alpha event 3
+2026-12-11 15:00:04 [FATAL] [Alpha] Alpha event 4

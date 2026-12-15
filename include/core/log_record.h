@@ -20,6 +20,7 @@ struct LogRecord {
     std::string module;
     std::string message;
     std::string raw_line;
+    std::string source_file = {};
 };
 
 }  // namespace logmanager

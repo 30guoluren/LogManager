@@ -24,6 +24,7 @@ add_executable(LogManager
     ui/log_table_model.cpp
     ui/log_table_model.h
     src/core/log_reader.cpp
+    src/core/encoding.cpp
     src/logger/logger.cpp
     src/parser/log_parser.cpp
     src/parser/log_filter.cpp
@@ -38,6 +39,7 @@ find_package(GTest CONFIG REQUIRED)
 add_executable(parser_tests
     tests/parser_tests.cpp
     src/core/log_reader.cpp
+    src/core/encoding.cpp
     src/parser/log_parser.cpp
     src/parser/log_filter.cpp
 )
@@ -52,6 +54,7 @@ add_executable(logger_tests
     tests/logger_roundtrip_test.cpp
     src/logger/logger.cpp
     src/core/log_reader.cpp
+    src/core/encoding.cpp
     src/parser/log_parser.cpp
 )
 target_include_directories(logger_tests PRIVATE include)
@@ -66,3 +69,38 @@ add_executable(logger_thread_tests
 target_include_directories(logger_thread_tests PRIVATE include)
 target_link_libraries(logger_thread_tests PRIVATE GTest::gtest_main spdlog::spdlog)
 add_test(NAME logger_thread_tests COMMAND logger_thread_tests)
+
+add_executable(parser_format_tests
+    tests/parser_format_test.cpp
+    src/parser/log_parser.cpp
+)
+target_include_directories(parser_format_tests PRIVATE include)
+target_link_libraries(parser_format_tests PRIVATE GTest::gtest_main)
+target_compile_definitions(parser_format_tests PRIVATE
+    TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata"
+)
+add_test(NAME parser_format_tests COMMAND parser_format_tests)
+
+add_executable(reader_multi_tests
+    tests/reader_multi_test.cpp
+    src/core/log_reader.cpp
+    src/core/encoding.cpp
+    src/parser/log_parser.cpp
+)
+target_include_directories(reader_multi_tests PRIVATE include)
+target_link_libraries(reader_multi_tests PRIVATE GTest::gtest_main)
+target_compile_definitions(reader_multi_tests PRIVATE
+    TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata"
+)
+add_test(NAME reader_multi_tests COMMAND reader_multi_tests)
+
+add_executable(parser_regex_tests
+    tests/parser_regex_test.cpp
+    src/parser/log_parser.cpp
+)
+target_include_directories(parser_regex_tests PRIVATE include)
+target_link_libraries(parser_regex_tests PRIVATE GTest::gtest_main)
+target_compile_definitions(parser_regex_tests PRIVATE
+    TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata"
+)
+add_test(NAME parser_regex_tests COMMAND parser_regex_tests)

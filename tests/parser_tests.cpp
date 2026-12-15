@@ -27,6 +27,16 @@ TEST(LogReaderTest, ReportsMissingFile) {
     EXPECT_FALSE(result.error_message.empty());
 }
 
+TEST(LogReaderTest, ConvertsGbkLogMessagesToUtf8) {
+    const auto result = LogReader::load_file(std::string(TESTDATA_DIR) + "/gbk_sample.log");
+    ASSERT_TRUE(result.ok) << result.error_message;
+    ASSERT_EQ(result.parse_result.records.size(), 3U);
+    EXPECT_EQ(result.parse_result.error_count, 0U);
+    EXPECT_EQ(result.parse_result.records[0].message, "连接成功");
+    EXPECT_EQ(result.parse_result.records[1].message, "解析警告");
+    EXPECT_EQ(result.parse_result.records[2].message, "写入失败");
+}
+
 TEST(LogParserTest, ParsesValidLine) {
     const auto record = LogParser::parse_line(
         "2026-12-11 15:30:22 [INFO] [Network] Connected successfully");

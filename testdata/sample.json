@@ -1,0 +1,11 @@
+{"timestamp":"2026-12-11 15:20:22","level":"trace","module":"Network","message":"Event 0"}
+{"timestamp":"2026-12-11 15:21:22","level":"debug","module":"Parser","message":"Event 1"}
+{"timestamp":"2026-12-11 15:22:22","level":"info","module":"Storage","message":"Event 2"}
+{"timestamp":"2026-12-11 15:23:22","level":"warning","module":"Auth","message":"Event 3"}
+{"timestamp":"2026-12-11 15:24:22","level":"error","module":"UI","message":"Event 4"}
+{"timestamp":"2026-12-11 15:25:22","level":"critical","module":"Network","message":"Event 5"}
+{"timestamp":"2026-12-11 15:26:22","level":"INFO","module":"Parser","message":"Event 6"}
+{"timestamp":"2026-12-11 15:27:22","level":"WARN","module":"Storage","message":"Event 7"}
+{"timestamp":"2026-12-11 15:28:22","level":"ERROR","module":"Auth","message":"Event 8"}
+{"timestamp":"2026-12-11 15:29:22","level":"FATAL","module":"UI","message":"Event 9"}
+{ bad json

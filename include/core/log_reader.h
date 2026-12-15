@@ -4,6 +4,7 @@
 #include "parser/log_parser.h"
 
 #include <string>
+#include <vector>
 
 namespace logmanager {
 
@@ -11,13 +12,18 @@ struct LoadResult {
     bool ok = false;
     std::string error_message;
     ParseResult parse_result;
+    std::vector<std::string> errors;
+    bool partial_success = false;
 };
 
 class LogReader {
 public:
-    // Parsing is line-by-line. Only parsed records are retained; raw_line is the
-    // record's single raw-text copy, so the Reader adds no second full-file buffer.
-    static LoadResult load_file(const std::string& path);
+    // Decoding currently holds input bytes and converted UTF-8 text while parsing.
+    // Records retain one raw_line copy each, so large files need transient extra memory.
+    static LoadResult load_file(const std::string& path,
+                                ParseFormat format = ParseFormat::Text);
+    static LoadResult load_files(const std::vector<std::string>& paths,
+                                 ParseFormat format = ParseFormat::Text);
 };
 
 }  // namespace logmanager

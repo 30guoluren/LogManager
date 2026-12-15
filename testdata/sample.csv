@@ -1,0 +1,12 @@
+timestamp,level,module,message
+2026-12-11 15:20:22,trace,Network,CSV event 0
+2026-12-11 15:21:22,debug,Parser,CSV event 1
+2026-12-11 15:22:22,info,Storage,CSV event 2
+2026-12-11 15:23:22,warning,Auth,CSV event 3
+2026-12-11 15:24:22,error,UI,CSV event 4
+2026-12-11 15:25:22,critical,Network,CSV event 5
+2026-12-11 15:26:22,INFO,Parser,CSV event 6
+2026-12-11 15:27:22,WARN,Storage,CSV event 7
+2026-12-11 15:28:22,ERROR,Auth,CSV event 8
+2026-12-11 15:29:22,FATAL,UI,CSV event 9
+2026-12-11 15:59:22,INFO,OnlyThreeColumns
