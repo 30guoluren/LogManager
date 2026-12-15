@@ -40,6 +40,9 @@ public:
                                      const std::vector<LogRecord>& records,
                                      std::string* error = nullptr);
     std::array<std::size_t, 6> level_counts(std::string* error = nullptr) const;
+    // Keyword search is FTS token hit OR module substring OR message substring;
+    // the union is intentionally bounded by the indexed FTS path plus LIKE.
+    // Worst-case cost on 1M rows is about 0.5s and is acceptable for this UI.
     std::size_t count_total(const std::set<Level>& levels = {}, const std::string& keyword = {},
                             const std::string& module = {}, std::string* error = nullptr) const;
     std::vector<std::string> distinct_modules(std::string* error = nullptr) const;

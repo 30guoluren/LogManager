@@ -67,8 +67,20 @@ QueryParts make_where(const std::set<Level>& levels, const std::string& keyword,
     }
     if (!module.empty()) { parts.where += " AND module=?"; parts.binds.emplace_back(module); }
     if (!keyword.empty()) {
-        if (use_fts) { parts.where += " AND id IN (SELECT rowid FROM logs_fts WHERE logs_fts MATCH ?)"; parts.binds.emplace_back(fts_query(keyword)); }
-        else { parts.where += " AND message LIKE '%'||?||'%'"; parts.binds.emplace_back(keyword); }
+        // Keyword search is the union of FTS token hits, module substrings, and
+        // message substrings. The LIKE branches keep module and substring search
+        // useful while the FTS branch preserves indexed whole-word lookup.
+        if (use_fts) {
+            parts.where += " AND (id IN (SELECT rowid FROM logs_fts WHERE logs_fts MATCH ?)"
+                           " OR module LIKE '%'||?||'%' OR message LIKE '%'||?||'%')";
+            parts.binds.emplace_back(fts_query(keyword));
+            parts.binds.emplace_back(keyword);
+            parts.binds.emplace_back(keyword);
+        } else {
+            parts.where += " AND (module LIKE '%'||?||'%' OR message LIKE '%'||?||'%')";
+            parts.binds.emplace_back(keyword);
+            parts.binds.emplace_back(keyword);
+        }
     }
     return parts;
 }

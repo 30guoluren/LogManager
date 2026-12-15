@@ -63,6 +63,54 @@ TEST(StorageTest, ImportAndQuery) {
     EXPECT_EQ(storage.count_total(logmanager::LogFilter::levels_at_or_above(logmanager::Level::warn), {}, {}, &error), 499U) << error;
 }
 
+TEST(StorageTest, KeywordSearchMatchesModuleSubstring) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    const std::vector<logmanager::LogRecord> rows{
+        {"2026-12-14 10:00:00", logmanager::Level::info, "Network", "Hello world", {}, "search.log"},
+    };
+    std::string error;
+    ASSERT_EQ(storage.import_records(rows, &error), 1U) << error;
+    EXPECT_EQ(storage.count_total({}, "Network", {}, &error), 1U) << error;
+}
+
+TEST(StorageTest, KeywordSearchMatchesMessageSubstring) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    const std::vector<logmanager::LogRecord> rows{
+        {"2026-12-14 10:00:00", logmanager::Level::info, "Network", "Hello world", {}, "search.log"},
+    };
+    std::string error;
+    ASSERT_EQ(storage.import_records(rows, &error), 1U) << error;
+    EXPECT_EQ(storage.count_total({}, "worl", {}, &error), 1U) << error;
+}
+
+TEST(StorageTest, KeywordSearchKeepsFtsWholeWordMatching) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    const std::vector<logmanager::LogRecord> rows{
+        {"2026-12-14 10:00:00", logmanager::Level::info, "Network", "Hello world", {}, "search.log"},
+    };
+    std::string error;
+    ASSERT_EQ(storage.import_records(rows, &error), 1U) << error;
+    EXPECT_EQ(storage.count_total({}, "world", {}, &error), 1U) << error;
+}
+
+TEST(StorageTest, KeywordCountMatchesPagedRows) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    const std::vector<logmanager::LogRecord> rows{
+        {"2026-12-14 10:00:00", logmanager::Level::info, "Network", "Hello world", {}, "search.log"},
+        {"2026-12-14 10:00:01", logmanager::Level::info, "Storage", "world write", {}, "search.log"},
+        {"2026-12-14 10:00:02", logmanager::Level::info, "UI", "unrelated", {}, "search.log"},
+    };
+    std::string error;
+    ASSERT_EQ(storage.import_records(rows, &error), rows.size()) << error;
+    const auto count = storage.count_total({}, "world", {}, &error);
+    const auto page = storage.query_page(0, 64, {}, "world", {}, &error);
+    EXPECT_EQ(count, page.size()) << error;
+}
+
 TEST(StorageTest, AppendBatchKeepsFtsInSync) {
     logmanager::LogStorage storage(":memory:");
     ASSERT_TRUE(storage.init().empty());

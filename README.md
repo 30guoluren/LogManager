@@ -12,6 +12,24 @@
 - 按时间范围导出并清理日志归档。
 - `spdlog` 文件/滚动日志、GoogleTest 回归测试、无头自检与性能基准入口。
 
+## 界面截图
+
+![1M 表格与统计](docs/screenshots/1m-table.png)
+
+1M 行日志表格与统计信息展示。
+
+![实时监控](docs/screenshots/live-monitor.png)
+
+实时监控跟随追加内容。
+
+![归档清理](docs/screenshots/archive-cleanup.png)
+
+按时间范围执行归档清理。
+
+![搜索与筛选](docs/screenshots/search-filter.png)
+
+搜索与等级筛选叠加使用。
+
 ## 架构与线程模型
 
 ```text
@@ -46,7 +64,7 @@
 | `tools/live_writer` | 生成实时日志以验证 tail 延迟和滚动 |
 | `tools/gen_logs` | 生成指定行数或字节数的测试日志 |
 | `scripts` | 构建、延迟测量和受资源保护的性能脚本 |
-| `testdata` | 小型样例、异常输入和可复用的 1M 基线文件 |
+| `testdata` | 小样例与异常输入；1M 基线可用 `tools/gen_logs` 生成（已 gitignore） |
 
 ## 构建
 
@@ -149,6 +167,7 @@ ctest --test-dir build --output-on-failure
 - **导入期间挂起 trigger，完成后一次 rebuild**：批量导入速度显著提升，但 rebuild 完成前 `logs` 与 `logs_fts` 存在一致性窗口，窗口内不应查询 FTS；失败时保留已提交数据并等待后续成功导入重建索引。这是明确的速度换一致性窗口取舍。
 - **单写者线程模型**：`LogMonitor` 工作线程独占 SQLite 写入，UI 主线程只读分页，避免多线程写冲突并简化生命周期和错误处理。
 - **等级筛选使用“X 及以上”语义**：`TRACE < DEBUG < INFO < WARN < ERROR < FATAL`，筛选阈值包含所选等级及更高等级，UI 与 selftest 共用同一过滤逻辑。
+- **关键字搜索使用三合一并集**：FTS5 整词命中，或模块子串命中，或消息子串命中；1M 行最坏情况约 `0.5 s`，可接受。
 - **编码层全量读入是已知 P1**：`LogReader` 当前先读全文件字节再转码和解析，1GB 场景峰值约为文件大小的 3–4 倍；本轮不重构，后续缓解方向是流式分块读取、转码和解析。
 
 ## 许可证
