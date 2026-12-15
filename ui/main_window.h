@@ -38,7 +38,6 @@ private:
     QComboBox* module_combo_;
     QLabel* statistics_;
     QTimer* search_timer_;
-    QTimer* search_timer_;
     std::vector<logmanager::LogRecord> records_;
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;

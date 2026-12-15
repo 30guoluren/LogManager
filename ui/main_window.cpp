@@ -93,6 +93,7 @@ MainWindow::MainWindow(QWidget* parent)
     module_combo_->addItem(QStringLiteral("全部模块"), QString{});
     toolbar->addWidget(module_combo_);
 
+    search_timer_ = new QTimer(this);
     search_timer_->setSingleShot(true);
     search_timer_->setInterval(kSearchDebounceIntervalMs);
     connect(search_edit_, &QLineEdit::textChanged, search_timer_, qOverload<>(&QTimer::start));

@@ -1,4 +1,5 @@
-﻿#include "core/log_reader.h"
+#include "core/log_reader.h"
+#include "core/log_data_source.h"
 #include "log_table_model.h"
 #include "main_window.h"
 #include "parser/log_filter.h"
@@ -7,6 +8,7 @@
 #include <QApplication>
 
 #include <iostream>
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <optional>
@@ -28,6 +30,22 @@ std::optional<logmanager::Level> parse_level(const std::string& text) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 3 && std::string(argv[1]) == "--bench") {
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        auto loaded = logmanager::LogReader::load_file(argv[2]);
+        const auto opened = Clock::now();
+        if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }
+        logmanager::MemoryLogSource source(std::move(loaded.parse_result.records));
+        source.apply_filter(logmanager::LogFilter::levels_at_or_above(logmanager::Level::warn), {}, {});
+        const auto filtered = Clock::now();
+        const auto page = source.fetch_page(0, 64);
+        const auto fetched = Clock::now();
+        const auto elapsed = [](auto a, auto b) { return std::chrono::duration_cast<std::chrono::milliseconds>(b-a).count(); };
+        std::cout << "打开耗时 ms: " << elapsed(start, opened) << "\n首次等级过滤耗时 ms: " << elapsed(opened, filtered)
+                  << "\nfetch_page(0,64) 耗时 ms: " << elapsed(filtered, fetched) << "\nPage rows: " << page.size() << '\n';
+        return 0;
+    }
     if (argc >= 3 && std::string(argv[1]) == "--selftest") {
         std::string search;
         std::string format_option = "auto";
@@ -80,11 +98,11 @@ int main(int argc, char* argv[]) {
         const auto levels = minimum_level
             ? logmanager::LogFilter::levels_at_or_above(*minimum_level)
             : std::set<logmanager::Level>{};
-        const auto filtered = logmanager::LogFilter::filter(
-            all_records, levels, search);
         LogTableModel model;
-        model.setRecords(filtered);
-        std::cout << "Rows: " << all_records.size() << '\n';
+        auto source = std::make_shared<logmanager::MemoryLogSource>(std::move(all_records));
+        source->apply_filter(levels, search, {});
+        model.setDataSource(source);
+        std::cout << "Rows: " << source->records().size() << '\n';
         std::cout << "Filtered rows: " << model.rowCount() << '\n';
         if (model.rowCount() > 0) {
             std::cout << "First row: ";
@@ -94,7 +112,7 @@ int main(int argc, char* argv[]) {
             }
             std::cout << '\n';
         }
-        if (!all_records.empty()) std::cout << "Source file: " << all_records.front().source_file << '\n';
+        if (!source->records().empty()) std::cout << "Source file: " << source->records().front().source_file << '\n';
         std::cout << "Parse errors: " << total_parse_errors << '\n';
         return 0;
     }
