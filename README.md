@@ -1,52 +1,78 @@
 # LogManager
 
-基于 C++17、Qt 6 Widgets 和 vcpkg 的日志查看、解析与筛选工具。
+基于 C++17 和 Qt Widgets 的日志查看、解析、索引与实时监控工具，面向多格式日志的日常排查和简历项目展示。
+
+## 功能
+
+- 解析文本、JSON、CSV、自定义正则表达式四种日志格式。
+- BOM 检测、UTF-8 统一和 Windows GBK 转码。
+- SQLite 分页查询、等级/模块筛选、时间范围查询和 FTS5 全文检索。
+- 类似 `tail -f` 的实时监控：追加、截断、替换、删除恢复和自动解析。
+- Qt Widgets 表格界面，支持搜索、筛选、跟随底部和上翻暂停跟随。
+- 按时间范围导出并清理日志归档。
+- `spdlog` 文件/滚动日志、GoogleTest 回归测试、无头自检与性能基准入口。
+
+## 架构与线程模型
+
+```text
+                         monitor worker thread
+文件 --轮询--> FileTailer --> LogMonitor --解析/单写者--> SQLite
+                                                        |
+                                                        v
+                         UI main thread              SqlLogSource
+                         (只读查询)                       |
+                                                        v
+                                                   QTableView
+
+追加/截断/替换状态 -------------------------------> Qt queued signal -> 状态栏/模型刷新
+```
+
+打开文件时由 `LogReader` 完成导入；实时阶段由 `LogMonitor` 独占写入 SQLite，UI 主线程只通过 `SqlLogSource` 分页读取和刷新模型。单写者模型减少 SQLite 写并发和 UI 线程阻塞，跨线程状态通过 Qt queued signal 传递。
 
 ## 目录结构
 
-```text
-include/         核心与解析器接口
-src/             日志读取、解析与过滤实现
-app/             应用入口
-ui/              Qt 主窗口与日志表格模型
-tests/           GoogleTest 测试
-testdata/        示例与异常日志
-tools/gen_logs/  日志生成命令行工具
-```
+| 路径 | 职责 |
+|---|---|
+| `include/core` | 日志记录、文件读取、编码、tailer、监控接口 |
+| `include/parser` | 日志格式、解析器和过滤器接口 |
+| `include/storage` | SQLite 封装、日志存储、归档和 SQL 数据源接口 |
+| `src/core` | 文件读取、编码转换、增量跟踪和监控线程实现 |
+| `src/parser` | 文本/JSON/CSV/正则解析与过滤实现 |
+| `src/storage` | sqlite3 C API、FTS5、分页查询和归档实现 |
+| `src/logger` | spdlog 日志封装 |
+| `ui` | `QMainWindow`、表格模型、过滤和实时刷新 |
+| `app` | GUI 与无头命令行入口 |
+| `tests` | GoogleTest 单元及存储/文件跟踪测试 |
+| `tools/live_writer` | 生成实时日志以验证 tail 延迟和滚动 |
+| `tools/gen_logs` | 生成指定行数或字节数的测试日志 |
+| `scripts` | 构建、延迟测量和受资源保护的性能脚本 |
+| `testdata` | 小型样例、异常输入和可复用的 1M 基线文件 |
 
 ## 构建
 
-需要 Qt 6.11.1 MinGW、GCC 13.1、CMake、Ninja 和 vcpkg。`CMakeLists.txt` 使用以下编译器：
+### Windows
 
-- `D:/Software/Edit/Qt/Tools/mingw1310_64/bin/gcc.exe`
-- `D:/Software/Edit/Qt/Tools/mingw1310_64/bin/g++.exe`
-
-PowerShell 构建命令：
+项目已固化 Qt 6.11.1、Qt MinGW 13.1、Ninja、vcpkg `x64-mingw-static` 和工具链路径。直接运行：
 
 ```powershell
-cmake -B build -G Ninja `
-  -DCMAKE_MAKE_PROGRAM=C:/mingw64/bin/ninja.exe `
-  -DCMAKE_TOOLCHAIN_FILE=D:/Software/Edit/vcpkg/scripts/buildsystems/vcpkg.cmake `
-  -DVCPKG_TARGET_TRIPLET=x64-mingw-static `
-  -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_PREFIX_PATH=D:/Software/Edit/Qt/6.11.1/mingw_64
+.\scripts\build.bat
+```
+
+脚本会先把 `D:\Software\Edit\Qt\Tools\mingw1310_64\bin` 加入 `PATH`，再配置并构建 Release 目标。需要预先安装 Qt、CMake、Ninja 和 vcpkg 依赖。
+
+### Linux/macOS
+
+安装 Qt 6 Widgets、CMake、Ninja、编译器和 vcpkg 后，使用标准 vcpkg 工具链变量：
+
+```bash
+export VCPKG_ROOT="$HOME/vcpkg"
+cmake -S . -B build -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-## 运行
-
-构建后直接启动 GUI：
-
-```powershell
-./build/LogManager.exe
-```
-
-无头读取和搜索自检：
-
-```powershell
-./build/LogManager.exe --selftest testdata/sample.log
-./build/LogManager.exe --selftest testdata/sample.log --search network
-```
+若 Qt 不在系统默认路径，额外设置 `CMAKE_PREFIX_PATH` 指向 Qt 安装目录。Windows 的 `CMakeLists.txt` 保留本地开发路径，跨平台 CI 路径探测属于后续工作。
 
 ## 测试
 
@@ -54,8 +80,77 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-## Qt Creator 使用
+当前回归结果为 8/8 通过。静态检查配置位于根目录 `.clang-tidy`，检查范围为 `include/src/ui/app`，不纳入 `tests/tools`。
 
-在 Qt Creator 中打开项目根目录，选择 CMake configure preset `dev-mingw`。该 preset 固定使用 Qt 自带的 MinGW 13.1、Ninja、vcpkg 的 `x64-mingw-static` triplet，以及 Qt 6.11.1 Widgets。
+## 运行
 
-如果配置仍发现 MSVC 或 miniConda 提供的 `gtest.lib`，打开“工具 → 选项 → CMake”，清除指向 conan、miniConda 或错误 vcpkg registry 的自定义 registry/paths，然后重新配置项目。在“项目 → Build”确认所选 CMake preset 为 `dev-mingw`，编译器为 `D:/Software/Edit/Qt/Tools/mingw1310_64` 下的 MinGW 13.1，而不是 MSVC。重新配置后可在项目构建目录运行 CTest。
+以下命令均从仓库根目录执行；PowerShell 也可使用 `.` 作为当前目录前缀。
+
+### GUI
+
+```powershell
+./build/LogManager.exe
+```
+
+### 无头自检、筛选和格式
+
+```powershell
+./build/LogManager.exe --selftest testdata/sample.log
+./build/LogManager.exe --selftest testdata/sample.log --search network --level WARN
+./build/LogManager.exe --selftest testdata/sample.json --format json
+./build/LogManager.exe --selftest input.log --regex "(?P<timestamp>...)..."
+```
+
+### 索引、打开基准和 tail
+
+```powershell
+./build/LogManager.exe --index testdata/generated/baseline_1m.log
+./build/LogManager.exe --open-bench testdata/generated/baseline_1m.log
+./build/LogManager.exe --tail testdata/sample.log 5
+```
+
+`--index` 写入 `index_cache/`；`--open-bench` 输出读解析、SQLite 导入、初次计数、首次分页和重复计数耗时；`--tail` 输出每次轮询的 `Added/Truncated/Replaced/Unchanged/OpenError` 状态。
+
+### 实时监控与延迟测量
+
+```powershell
+./build/live_writer.exe testdata/generated/live_demo.log 200 30
+./build/LogManager.exe --tail-live testdata/generated/live_demo.log 10
+./scripts/tail_latency.ps1 -Samples 30 -IntervalMs 200
+```
+
+`--tail-live` 运行指定秒数并输出追加行数、解析错误和延迟分位数。`scripts/tail_latency.ps1` 会串行启动 `live_writer` 与 `LogManager`，使用内部写入时间标记测量写入到捕获的 P50/P95；临时文件放在系统临时目录，仅用于小型延迟测试。
+
+### 大文件性能入口
+
+性能矩阵入口为：
+
+```powershell
+./build/LogManager.exe --selftest --perf <file>
+```
+
+该命令输出读入/解码、解析、SQLite 导入、打开总耗时、FTS `exception` 查询和首次 `fetch_page`。大文件生成和压力测量脚本受资源保护约束，详见 `plan.md`；本项目当前保留 1M 基线，不在普通回归中自动生成大文件。
+
+## 性能数据
+
+测试环境：Windows、MinGW 13.1 Release、本机 RAM 15.4 GB，D 盘执行。
+
+- 100 万行基线：打开 `920 ms`，首次 WARN 及以上过滤 `705 ms`，`fetch_page(0, 64)` `0 ms`。
+- SQLite 导入：优化前单事务逐条插入约 `59.9 s`；优化后约 `6.3 s`，约 9.5 倍提速。
+- 导入优化分解：挂起 FTS trigger 后一次 rebuild 约 `16 s`，挂起三个次级 B-tree 索引后重建约 `13 s`，关闭 WAL autocheckpoint 约 `2 s`。这些是分解测量，不应简单相加为最终导入耗时。
+- FTS5 查询 `exception`：约 `20–23 ms`，样例未命中该词。
+- 实时 tail 延迟：30 次、200ms 写入间隔，P50 `382.646 ms`，P95 `783.364 ms`。
+- 30MB/100MB/500MB/1GB 大文件矩阵：本机日常程序占用较高，测量触发内存保护，未得到有效大文件级数据；1GB 级标记为“资源受限未测”，条件满足后可补测。
+
+## 设计取舍
+
+- **sqlite3 C API 而非 QtSql**：SQLite 访问层可被 GUI、无头工具和 GoogleTest 直接复用，不依赖 Qt SQL 驱动，跨模块边界更清晰、测试更容易。
+- **FTS5 外部内容表 + trigger**：`logs_fts` 使用 `content='logs'` 维护消息全文索引，`logs_ai/logs_ad/logs_au` trigger 保持增删改同步；普通关键字查询在 FTS 不可用时有 LIKE 兜底。
+- **导入期间挂起 trigger，完成后一次 rebuild**：批量导入速度显著提升，但 rebuild 完成前 `logs` 与 `logs_fts` 存在一致性窗口，窗口内不应查询 FTS；失败时保留已提交数据并等待后续成功导入重建索引。这是明确的速度换一致性窗口取舍。
+- **单写者线程模型**：`LogMonitor` 工作线程独占 SQLite 写入，UI 主线程只读分页，避免多线程写冲突并简化生命周期和错误处理。
+- **等级筛选使用“X 及以上”语义**：`TRACE < DEBUG < INFO < WARN < ERROR < FATAL`，筛选阈值包含所选等级及更高等级，UI 与 selftest 共用同一过滤逻辑。
+- **编码层全量读入是已知 P1**：`LogReader` 当前先读全文件字节再转码和解析，1GB 场景峰值约为文件大小的 3–4 倍；本轮不重构，后续缓解方向是流式分块读取、转码和解析。
+
+## 许可证
+
+本项目使用 [MIT License](LICENSE)。
