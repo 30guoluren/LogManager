@@ -21,3 +21,5 @@ desktop.ini
 # Test artifacts
 testdata/generated/
 *.log.bak
+build/
+vcpkg_installed/

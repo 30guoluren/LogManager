@@ -1,0 +1,24 @@
+{
+  "name": "logmanager",
+  "version-string": "0.1.0",
+  "dependencies": [
+    "spdlog",
+    "sqlite3",
+    "gtest"
+  ],
+  "overrides": [
+    {
+      "name": "spdlog",
+      "version": "1.17.0"
+    },
+    {
+      "name": "sqlite3",
+      "version": "3.55.0"
+    },
+    {
+      "name": "gtest",
+      "version": "1.18.0"
+    }
+  ],
+  "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e"
+}
