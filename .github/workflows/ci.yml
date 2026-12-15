@@ -36,13 +36,13 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          "$HOME/vcpkg/vcpkg" install --triplet x64-linux-static
+          "$HOME/vcpkg/vcpkg" install --triplet x64-linux
 
       - name: Configure and build
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-            -DVCPKG_TARGET_TRIPLET=x64-linux-static \
+            -DVCPKG_TARGET_TRIPLET=x64-linux \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
 
@@ -80,13 +80,13 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          "$HOME/vcpkg/vcpkg" install --triplet x64-linux-static
+          "$HOME/vcpkg/vcpkg" install --triplet x64-linux
 
       - name: Configure with AddressSanitizer
         run: |
           cmake -S . -B build-asan -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-            -DVCPKG_TARGET_TRIPLET=x64-linux-static \
+            -DVCPKG_TARGET_TRIPLET=x64-linux \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g" \
