@@ -21,7 +21,7 @@ if(MINGW)
     # Static winpthread provides the __gthr_win32_* internal symbols that
     # statically built dependencies (spdlog/fmt) reference; the .dll.a
     # import lib only exports the pthread_* API.
-    set(WINPTHREADS_LIB "D:/Software/Edit/Qt/Tools/mingw1120_64/x86_64-w64-mingw32/lib/libwinpthread.a")
+    set(WINPTHREADS_LIB "D:/Software/Edit/Qt/Tools/mingw1310_64/x86_64-w64-mingw32/lib/libwinpthread.a")
     if(NOT EXISTS ${WINPTHREADS_LIB})
         find_library(WINPTHREADS_LIB NAMES winpthread
             HINTS "C:/mingw64/x86_64-w64-mingw32/lib" NO_DEFAULT_PATH)
@@ -48,6 +48,8 @@ add_executable(LogManager
     src/core/log_data_source.cpp
     src/core/encoding.cpp
     src/core/file_tailer.cpp
+    src/core/log_monitor.cpp
+    include/core/log_monitor.h
     src/logger/logger.cpp
     src/parser/log_parser.cpp
     src/parser/log_filter.cpp
@@ -61,6 +63,10 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 target_link_libraries(LogManager PRIVATE Qt6::Widgets spdlog::spdlog Threads::Threads unofficial::sqlite3::sqlite3)
 
 add_executable(gen_logs tools/gen_logs/gen_logs.cpp)
+
+add_executable(live_writer tools/live_writer/live_writer.cpp src/logger/logger.cpp)
+target_include_directories(live_writer PRIVATE include)
+target_link_libraries(live_writer PRIVATE spdlog::spdlog Threads::Threads)
 
 enable_testing()
 find_package(GTest CONFIG REQUIRED)

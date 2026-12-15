@@ -22,6 +22,14 @@ std::string SqlLogSource::open(const std::string& db_path) {
     return error_;
 }
 
+std::array<std::size_t, 6> SqlLogSource::total_level_counts(std::string* error) const {
+    return storage_ ? storage_->level_counts(error) : std::array<std::size_t, 6>{};
+}
+
+std::size_t SqlLogSource::total_count(std::string* error) const {
+    return storage_ ? storage_->count_total({}, {}, {}, error) : 0;
+}
+
 std::size_t SqlLogSource::filtered_count() const {
     if (!storage_) return 0;
     if (!count_valid_) { cached_count_ = storage_->count_total(levels_, keyword_, module_, &error_); ++count_query_calls_; count_valid_ = true; }

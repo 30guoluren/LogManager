@@ -31,6 +31,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QVBoxLayout>
+#include <QScrollBar>
 #include <sstream>
 
 #include <set>
@@ -56,6 +57,11 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), model_(new LogTableModel(this)), table_(new QTableView(this)),
       search_edit_(new QLineEdit(this)), level_combo_(new QComboBox(this)),
       module_combo_(new QComboBox(this)), statistics_(new QLabel(this)) {
+    monitor_ = std::make_unique<logmanager::LogMonitor>();
+    connect(monitor_.get(), &logmanager::LogMonitor::recordsAppended, this, &MainWindow::handleAppended, Qt::QueuedConnection);
+    connect(monitor_.get(), &logmanager::LogMonitor::monitorError, this, [this](const QString& message) {
+        statusBar()->showMessage(QStringLiteral("监控错误: ") + message);
+    }, Qt::QueuedConnection);
     setWindowTitle(QStringLiteral("LogManager"));
     resize(1000, 650);
 
@@ -129,6 +135,13 @@ MainWindow::MainWindow(QWidget* parent)
             &MainWindow::applyFilters);
 
     table_->setModel(model_);
+    connect(table_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
+        auto* bar = table_->verticalScrollBar();
+        if (value >= bar->maximum() - 1) {
+            follow_bottom_ = true; paused_new_rows_ = 0;
+            statusBar()->showMessage(QStringLiteral("跟随中"));
+        } else follow_bottom_ = false;
+    });
     table_->setAlternatingRowColors(true);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->horizontalHeader()->setStretchLastSection(true);
@@ -138,7 +151,42 @@ MainWindow::MainWindow(QWidget* parent)
     updateStatistics({});
 }
 
+MainWindow::~MainWindow() { if (monitor_) monitor_->stop(); }
+
+void MainWindow::startMonitor(const std::string& file, const QString& db_path) {
+    if (!monitor_->start(std::filesystem::u8path(file), QFile::encodeName(db_path).toStdString(),
+                         regex_format_ ? logmanager::ParseFormat::Text : logmanager::detect_format(file), regex_format_)) {
+        statusBar()->showMessage(QStringLiteral("无法启动文件跟随: ") + QString::fromStdString(file));
+        return;
+    }
+    paused_new_rows_ = 0; follow_bottom_ = true;
+    statusBar()->showMessage(QStringLiteral("跟随中: %1").arg(QString::fromStdString(file)));
+}
+
+void MainWindow::handleAppended(int count) {
+    if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
+        sql->invalidate_count();
+        std::string error;
+        total_records_ = sql->total_count(&error);
+        level_counts_ = sql->total_level_counts(&error);
+    } else if (std::dynamic_pointer_cast<logmanager::MemoryLogSource>(data_source_)) {
+        total_records_ = records_.size();
+        level_counts_.fill(0);
+        for (const auto& record : records_) ++level_counts_[static_cast<std::size_t>(record.level)];
+    }
+    model_->refresh();
+    if (follow_bottom_) {
+        table_->scrollToBottom();
+        statusBar()->showMessage(QStringLiteral("跟随中"));
+    } else {
+        paused_new_rows_ += static_cast<std::size_t>(count);
+        statusBar()->showMessage(QStringLiteral("已暂停跟随(新 %1 条)").arg(paused_new_rows_));
+    }
+    updateStatistics({});
+}
+
 void MainWindow::openFile() {
+    monitor_->stop();
     const auto paths = QFileDialog::getOpenFileNames(
         this, QStringLiteral("打开日志文件"), {}, QStringLiteral("日志文件 (*.log *.txt *.json *.csv);;所有文件 (*)"));
     if (paths.isEmpty()) {
@@ -159,6 +207,7 @@ void MainWindow::openFile() {
             records_.clear(); level_counts_.fill(0); parse_error_count_ = 0;
             data_source_ = reused; total_records_ = reused->filtered_count();
             model_->setDataSource(data_source_); updateModuleOptions(); applyFilters();
+            startMonitor(source_path, cached_db);
             statusBar()->showMessage(QStringLiteral("复用索引 (%1 条)").arg(total_records_));
             return;
         }
@@ -216,6 +265,7 @@ void MainWindow::openFile() {
             }
             guard->model_->setDataSource(guard->data_source_);
             guard->updateModuleOptions(); guard->applyFilters();
+            if (index_error.empty() && !guard->opened_paths_.empty()) guard->startMonitor(guard->opened_paths_.back(), db_path);
         }, Qt::QueuedConnection);
     }).detach();
     if (failures) statusBar()->showMessage(QStringLiteral("%1 个文件失败；正在索引 %2 条…").arg(failures).arg(count));
@@ -293,6 +343,15 @@ void MainWindow::applyFilters() {
 }
 
 void MainWindow::updateStatistics(const std::vector<logmanager::LogRecord>& filtered) {
+    if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
+        std::string error;
+        total_records_ = sql->total_count(&error);
+        level_counts_ = sql->total_level_counts(&error);
+    } else if (auto memory = std::dynamic_pointer_cast<logmanager::MemoryLogSource>(data_source_)) {
+        total_records_ = memory->records().size();
+        level_counts_.fill(0);
+        for (const auto& record : memory->records()) ++level_counts_[static_cast<std::size_t>(record.level)];
+    }
     std::array<qulonglong, 6> counts{};
     for (std::size_t i=0;i<counts.size();++i) counts[i]=level_counts_[i];
     statistics_->setText(

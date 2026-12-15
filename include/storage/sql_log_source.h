@@ -18,6 +18,9 @@ public:
     void apply_filter(const std::set<Level>& levels, const std::string& keyword,
                       const std::string& module) override;
     void clear_filter() override;
+    void invalidate_count() noexcept { count_valid_ = false; }
+    std::array<std::size_t, 6> total_level_counts(std::string* error = nullptr) const;
+    std::size_t total_count(std::string* error = nullptr) const;
     const std::string& error() const noexcept { return error_; }
     std::vector<std::string> modules() const;
     std::size_t count_query_calls() const noexcept { return count_query_calls_; }

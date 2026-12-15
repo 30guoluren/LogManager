@@ -63,6 +63,40 @@ TEST(StorageTest, ImportAndQuery) {
     EXPECT_EQ(storage.count_total(logmanager::LogFilter::levels_at_or_above(logmanager::Level::warn), {}, {}, &error), 499U) << error;
 }
 
+TEST(StorageTest, AppendBatchKeepsFtsInSync) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    std::string error;
+    auto first = fixture_records(); first.resize(100);
+    auto second = fixture_records(); second.erase(second.begin(), second.begin() + 100);
+    second.resize(100);
+    for (auto& row : first) row.message = "appendprobe " + row.message;
+    for (auto& row : second) row.message = "appendprobe " + row.message;
+    ASSERT_EQ(storage.append_batch(first, &error), 100U) << error;
+    ASSERT_EQ(storage.append_batch(second, &error), 100U) << error;
+    EXPECT_EQ(storage.count_total({}, {}, {}, &error), 200U) << error;
+    EXPECT_EQ(storage.count_total({}, "appendprobe", {}, &error), 200U) << error;
+}
+
+TEST(StorageTest, AppendBatchLevelCountsFillMissingLevelsWithZero) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    std::vector<logmanager::LogRecord> rows;
+    rows.push_back({"t1", logmanager::Level::trace, "m", "a", "a"});
+    rows.push_back({"t2", logmanager::Level::trace, "m", "b", "b"});
+    rows.push_back({"t3", logmanager::Level::error, "m", "c", "c"});
+    std::string error;
+    ASSERT_EQ(storage.append_batch(rows, &error), rows.size()) << error;
+    const auto counts = storage.level_counts(&error);
+    EXPECT_TRUE(error.empty());
+    EXPECT_EQ(counts[0], 2U);
+    EXPECT_EQ(counts[1], 0U);
+    EXPECT_EQ(counts[2], 0U);
+    EXPECT_EQ(counts[3], 0U);
+    EXPECT_EQ(counts[4], 1U);
+    EXPECT_EQ(counts[5], 0U);
+}
+
 TEST(StorageTest, ArchiveRoundtrip) {
     const auto path = test_db_path();
     logmanager::LogStorage storage(path);

@@ -5,6 +5,7 @@
 #include "storage/sqlite_db.h"
 
 #include <cstddef>
+#include <array>
 #include <memory>
 #include <set>
 #include <string>
@@ -34,6 +35,8 @@ public:
                               std::size_t commit_batch = 5000, std::string* error = nullptr);
     std::size_t import_records(const std::vector<LogRecord>& records,
                               std::string* error, std::size_t commit_batch = 5000);
+    std::size_t append_batch(const std::vector<LogRecord>& records, std::string* error = nullptr);
+    std::array<std::size_t, 6> level_counts(std::string* error = nullptr) const;
     std::size_t count_total(const std::set<Level>& levels = {}, const std::string& keyword = {},
                             const std::string& module = {}, std::string* error = nullptr) const;
     std::vector<std::string> distinct_modules(std::string* error = nullptr) const;

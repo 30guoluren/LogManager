@@ -4,6 +4,7 @@
 #include "core/log_record.h"
 #include "core/log_data_source.h"
 #include "storage/sql_log_source.h"
+#include "core/log_monitor.h"
 
 #include <QMainWindow>
 #include <array>
@@ -25,6 +26,7 @@ class MainWindow final : public QMainWindow {
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
 
 private slots:
     void openFile();
@@ -34,6 +36,8 @@ private slots:
 private:
     void updateModuleOptions();
     void updateStatistics(const std::vector<logmanager::LogRecord>& filtered);
+    void startMonitor(const std::string& file, const QString& db_path);
+    void handleAppended(int count);
 
     LogTableModel* model_;
     QTableView* table_;
@@ -50,6 +54,9 @@ private:
     std::shared_ptr<logmanager::LogDataSource> data_source_;
     std::size_t total_records_ = 0;
     std::array<std::size_t, 6> level_counts_{};
+    std::unique_ptr<logmanager::LogMonitor> monitor_;
+    bool follow_bottom_ = true;
+    std::size_t paused_new_rows_ = 0;
 };
 
 #endif  // LOGMANAGER_UI_MAIN_WINDOW_H

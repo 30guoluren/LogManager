@@ -1,5 +1,6 @@
 #include "core/log_reader.h"
 #include "core/file_tailer.h"
+#include "core/log_monitor.h"
 #include "core/log_data_source.h"
 #include "storage/sql_log_source.h"
 #include "storage/log_storage.h"
@@ -9,6 +10,7 @@
 #include "parser/log_format.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 
 #include <iostream>
 #include <chrono>
@@ -18,6 +20,7 @@
 #include <set>
 #include <string>
 #include <filesystem>
+#include <thread>
 
 namespace {
 
@@ -46,6 +49,28 @@ const char* level_name(logmanager::Level level) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 4 && std::string(argv[1]) == "--tail-live") {
+        int seconds = 0;
+        try { seconds = std::stoi(argv[3]); } catch (...) { seconds = 0; }
+        if (seconds <= 0) { std::cerr << "Usage: LogManager --tail-live <file> <seconds>\n"; return 2; }
+        QCoreApplication application(argc, argv);
+        logmanager::LogMonitor monitor;
+        const auto db_path = (std::filesystem::temp_directory_path() / "logmanager-tail-live.db").string();
+        if (!monitor.start(std::filesystem::u8path(argv[2]), db_path, logmanager::detect_format(argv[2]))) {
+            std::cerr << "Unable to start monitor\n"; return 1;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+        while (std::chrono::steady_clock::now() < deadline) {
+            QCoreApplication::processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        monitor.stop();
+        QCoreApplication::processEvents();
+        std::cout << "Appended rows: " << monitor.appended_count()
+                  << "\nParse errors: " << monitor.parse_error_count()
+                  << "\nAverage append latency ms: " << monitor.average_append_latency_ms() << '\n';
+        return 0;
+    }
     if (argc == 4 && std::string(argv[1]) == "--tail") {
         std::size_t polls = 0;
         try {

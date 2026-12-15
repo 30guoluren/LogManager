@@ -170,6 +170,24 @@ std::size_t LogStorage::import_records(const std::vector<LogRecord>& records,
     return message.empty() || failed ? imported : 0;
 }
 
+std::size_t LogStorage::append_batch(const std::vector<LogRecord>& records, std::string* error) {
+    if (records.empty()) { if (error) error->clear(); return 0; }
+    std::string message = db_->exec("BEGIN;");
+    SqliteDb::Statement statement;
+    if (message.empty()) message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file) VALUES(?,?,?,?,?)", statement);
+    for (const auto& record : records) {
+        const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module, record.message, record.source_file};
+        for (std::size_t i = 0; message.empty() && i < values.size(); ++i) message = statement.bind(static_cast<int>(i + 1), values[i]);
+        if (message.empty() && statement.step() != SQLITE_DONE) message = db_->error();
+        if (message.empty()) message = statement.reset();
+        if (!message.empty()) break;
+    }
+    if (message.empty()) message = db_->exec("COMMIT;");
+    else db_->exec("ROLLBACK;");
+    if (error) *error = message;
+    return message.empty() ? records.size() : 0;
+}
+
 std::size_t LogStorage::count_total(const std::set<Level>& levels, const std::string& keyword,
                                     const std::string& module, std::string* error) const {
     std::string message;
@@ -182,6 +200,21 @@ std::size_t LogStorage::count_total(const std::set<Level>& levels, const std::st
     }
     if (error) *error = message;
     return message.empty() && !rows.empty() ? static_cast<std::size_t>(std::get<std::int64_t>(rows[0][0])) : 0;
+}
+
+std::array<std::size_t, 6> LogStorage::level_counts(std::string* error) const {
+    std::array<std::size_t, 6> counts{};
+    std::vector<std::vector<SqlValue>> rows;
+    const auto message = db_->query("SELECT level, COUNT(*) FROM logs GROUP BY level", {}, rows);
+    if (message.empty()) {
+        for (const auto& row : rows) {
+            const auto level = std::get<std::int64_t>(row[0]);
+            if (level >= 0 && level < static_cast<std::int64_t>(counts.size()))
+                counts[static_cast<std::size_t>(level)] = static_cast<std::size_t>(std::get<std::int64_t>(row[1]));
+        }
+    }
+    if (error) *error = message;
+    return counts;
 }
 
 std::vector<std::string> LogStorage::distinct_modules(std::string* error) const {
