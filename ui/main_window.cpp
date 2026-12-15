@@ -1,4 +1,4 @@
-﻿#include "main_window.h"
+#include "main_window.h"
 
 #include "core/log_reader.h"
 #include "core/encoding.h"
@@ -21,11 +21,16 @@
 #include <QTableView>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <sstream>
 
 #include <set>
 #include <utility>
+
+namespace {
+constexpr int kSearchDebounceIntervalMs = 200;
+}
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), model_(new LogTableModel(this)), table_(new QTableView(this)),
@@ -69,6 +74,8 @@ MainWindow::MainWindow(QWidget* parent)
             parse_error_count_ += result.error_count;
             for (auto& record : result.records) { record.source_file = path; records_.push_back(std::move(record)); }
         }
+        data_source_ = std::make_shared<logmanager::MemoryLogSource>(std::move(records_));
+        model_->setDataSource(data_source_);
         updateModuleOptions(); applyFilters();
     });
 
@@ -86,7 +93,10 @@ MainWindow::MainWindow(QWidget* parent)
     module_combo_->addItem(QStringLiteral("全部模块"), QString{});
     toolbar->addWidget(module_combo_);
 
-    connect(search_edit_, &QLineEdit::textChanged, this, &MainWindow::applyFilters);
+    search_timer_->setSingleShot(true);
+    search_timer_->setInterval(kSearchDebounceIntervalMs);
+    connect(search_edit_, &QLineEdit::textChanged, search_timer_, qOverload<>(&QTimer::start));
+    connect(search_timer_, &QTimer::timeout, this, &MainWindow::applyFilters);
     connect(level_combo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             &MainWindow::applyFilters);
     connect(module_combo_, qOverload<int>(&QComboBox::currentIndexChanged), this,
@@ -129,6 +139,8 @@ void MainWindow::openFile() {
                         std::make_move_iterator(result.parse_result.records.begin()),
                         std::make_move_iterator(result.parse_result.records.end()));
     }
+    data_source_ = std::make_shared<logmanager::MemoryLogSource>(std::move(records_));
+    model_->setDataSource(data_source_);
     updateModuleOptions();
     applyFilters();
     if (failures) statusBar()->showMessage(QStringLiteral("%1 个文件失败").arg(failures));
@@ -137,7 +149,8 @@ void MainWindow::openFile() {
 void MainWindow::updateModuleOptions() {
     const auto previous = module_combo_->currentData().toString();
     std::set<QString> modules;
-    for (const auto& record : records_) {
+    const auto& records = data_source_ ? data_source_->records() : records_;
+    for (const auto& record : records) {
         modules.insert(QString::fromStdString(record.module));
     }
 
@@ -160,21 +173,23 @@ void MainWindow::applyFilters() {
             static_cast<logmanager::Level>(level));
     }
     const auto module = module_combo_->currentData().toString().toStdString();
-    const auto filtered = logmanager::LogFilter::filter(
-        records_, levels, search_edit_->text().toStdString(), module);
-    model_->setRecords(filtered);
-    updateStatistics(filtered);
+    if (data_source_) {
+        data_source_->apply_filter(levels, search_edit_->text().toStdString(), module);
+        model_->refresh();
+    }
+    updateStatistics({});
 }
 
 void MainWindow::updateStatistics(const std::vector<logmanager::LogRecord>& filtered) {
     std::array<qulonglong, 6> counts{};
-    for (const auto& record : records_) {
+    const auto& records = data_source_ ? data_source_->records() : records_;
+    for (const auto& record : records) {
         ++counts[static_cast<std::size_t>(record.level)];
     }
     statistics_->setText(
         QStringLiteral("总行数 %1 | 当前 %2 | TRACE %3 DEBUG %4 INFO %5 WARN %6 ERROR %7 FATAL %8")
-            .arg(static_cast<qulonglong>(records_.size()))
-            .arg(static_cast<qulonglong>(filtered.size()))
+            .arg(static_cast<qulonglong>(records.size()))
+            .arg(static_cast<qulonglong>(data_source_ ? data_source_->filtered_count() : filtered.size()))
             .arg(counts[0]).arg(counts[1]).arg(counts[2]).arg(counts[3]).arg(counts[4]).arg(counts[5]) +
             QStringLiteral(" | 解析错误 %1").arg(static_cast<qulonglong>(parse_error_count_)));
 }

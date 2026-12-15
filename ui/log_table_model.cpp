@@ -5,7 +5,7 @@
 LogTableModel::LogTableModel(QObject* parent) : QAbstractTableModel(parent) {}
 
 int LogTableModel::rowCount(const QModelIndex& parent) const {
-    return parent.isValid() ? 0 : static_cast<int>(records_.size());
+    return parent.isValid() || !source_ ? 0 : static_cast<int>(source_->filtered_count());
 }
 
 int LogTableModel::columnCount(const QModelIndex& parent) const {
@@ -14,11 +14,15 @@ int LogTableModel::columnCount(const QModelIndex& parent) const {
 
 QVariant LogTableModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid() || role != Qt::DisplayRole || index.row() < 0 ||
-        static_cast<std::size_t>(index.row()) >= records_.size()) {
+        !source_ || static_cast<std::size_t>(index.row()) >= source_->filtered_count()) {
         return {};
     }
-
-    const auto& record = records_[static_cast<std::size_t>(index.row())];
+    const auto row = static_cast<std::size_t>(index.row());
+    if (row < base_offset_ || row >= base_offset_ + page_records_.size()) {
+        base_offset_ = (row / page_size_) * page_size_;
+        page_records_ = source_->fetch_page(base_offset_, page_size_);
+    }
+    const auto& record = page_records_[row - base_offset_];
     switch (index.column()) {
     case 0: return QString::fromStdString(record.timestamp);
     case 1:
@@ -56,12 +60,17 @@ QVariant LogTableModel::headerData(int section, Qt::Orientation orientation, int
     }
 }
 
-void LogTableModel::setRecords(std::vector<logmanager::LogRecord> records) {
+void LogTableModel::setDataSource(std::shared_ptr<logmanager::LogDataSource> source) {
     beginResetModel();
-    records_ = std::move(records);
+    source_ = std::move(source);
+    base_offset_ = static_cast<std::size_t>(-1);
+    page_records_.clear();
     endResetModel();
 }
 
-const std::vector<logmanager::LogRecord>& LogTableModel::records() const noexcept {
-    return records_;
+void LogTableModel::refresh() {
+    beginResetModel();
+    base_offset_ = static_cast<std::size_t>(-1);
+    page_records_.clear();
+    endResetModel();
 }

@@ -1,7 +1,8 @@
-﻿#ifndef LOGMANAGER_UI_MAIN_WINDOW_H
+#ifndef LOGMANAGER_UI_MAIN_WINDOW_H
 #define LOGMANAGER_UI_MAIN_WINDOW_H
 
 #include "core/log_record.h"
+#include "core/log_data_source.h"
 
 #include <QMainWindow>
 
@@ -14,6 +15,7 @@ class QLineEdit;
 class QLabel;
 class LogTableModel;
 class QTableView;
+class QTimer;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -35,10 +37,13 @@ private:
     QComboBox* level_combo_;
     QComboBox* module_combo_;
     QLabel* statistics_;
+    QTimer* search_timer_;
+    QTimer* search_timer_;
     std::vector<logmanager::LogRecord> records_;
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;
     std::optional<logmanager::RegexFormat> regex_format_;
+    std::shared_ptr<logmanager::MemoryLogSource> data_source_;
 };
 
 #endif  // LOGMANAGER_UI_MAIN_WINDOW_H

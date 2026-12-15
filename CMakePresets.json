@@ -18,7 +18,8 @@
         "CMAKE_TOOLCHAIN_FILE": "D:/Software/Edit/vcpkg/scripts/buildsystems/vcpkg.cmake",
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_PREFIX_PATH": "D:/Software/Edit/Qt/6.11.1/mingw_64",
-        "VCPKG_TARGET_TRIPLET": "x64-mingw-static"
+        "VCPKG_TARGET_TRIPLET": "x64-mingw-static",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/mingw13-toolchain.cmake"
       }
     }
   ],

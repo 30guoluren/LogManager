@@ -12,6 +12,27 @@ endif()
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(spdlog CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+
+# MinGW: statically linked dependencies (spdlog/fmt) reference pthread
+# symbols (__gthr_win32_mutex_*). Link winpthread explicitly; the static
+# import library from the Qt-bundled MinGW is used to keep runtime clean.
+if(MINGW)
+    # Static winpthread provides the __gthr_win32_* internal symbols that
+    # statically built dependencies (spdlog/fmt) reference; the .dll.a
+    # import lib only exports the pthread_* API.
+    set(WINPTHREADS_LIB "D:/Software/Edit/Qt/Tools/mingw1120_64/x86_64-w64-mingw32/lib/libwinpthread.a")
+    if(NOT EXISTS ${WINPTHREADS_LIB})
+        find_library(WINPTHREADS_LIB NAMES winpthread
+            HINTS "C:/mingw64/x86_64-w64-mingw32/lib" NO_DEFAULT_PATH)
+    endif()
+    if(WINPTHREADS_LIB AND NOT WINPTHREADS_LIB-NOTFOUND)
+        set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} ${WINPTHREADS_LIB}")
+        message(STATUS "Linking winpthread: ${WINPTHREADS_LIB}")
+    else()
+        message(WARNING "libwinpthread.a not found; MinGW link may fail on pthread symbols")
+    endif()
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,13 +45,14 @@ add_executable(LogManager
     ui/log_table_model.cpp
     ui/log_table_model.h
     src/core/log_reader.cpp
+    src/core/log_data_source.cpp
     src/core/encoding.cpp
     src/logger/logger.cpp
     src/parser/log_parser.cpp
     src/parser/log_filter.cpp
 )
 target_include_directories(LogManager PRIVATE include ui)
-target_link_libraries(LogManager PRIVATE Qt6::Widgets spdlog::spdlog)
+target_link_libraries(LogManager PRIVATE Qt6::Widgets spdlog::spdlog Threads::Threads)
 
 add_executable(gen_logs tools/gen_logs/gen_logs.cpp)
 
