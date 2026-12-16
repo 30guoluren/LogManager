@@ -59,6 +59,9 @@ add_executable(LogManager
     src/core/encoding.cpp
     src/core/file_tailer.cpp
     src/core/file_watcher.cpp
+    src/core/directory_monitor.cpp
+    include/core/directory_monitor.h
+    src/core/monitor_source.cpp
     src/core/log_monitor.cpp
     include/core/log_monitor.h
     src/logger/logger.cpp
@@ -163,5 +166,20 @@ add_test(NAME tailer_tests COMMAND tailer_tests)
 
 add_executable(monitor_tests tests/monitor_tests.cpp src/core/monitor_source.cpp)
 target_include_directories(monitor_tests PRIVATE include)
-target_link_libraries(monitor_tests PRIVATE GTest::gtest_main)
+target_link_libraries(monitor_tests PRIVATE GTest::gtest_main Qt6::Core Threads::Threads unofficial::sqlite3::sqlite3)
 add_test(NAME monitor_tests COMMAND monitor_tests)
+
+add_executable(directory_monitor_tests
+    tests/directory_monitor_tests.cpp
+    src/core/directory_monitor.cpp
+    include/core/directory_monitor.h
+    src/core/monitor_source.cpp
+    src/core/file_tailer.cpp
+    src/core/file_watcher.cpp
+    src/parser/log_parser.cpp
+    src/storage/sqlite_db.cpp
+    src/storage/log_storage.cpp
+)
+target_include_directories(directory_monitor_tests PRIVATE include)
+target_link_libraries(directory_monitor_tests PRIVATE GTest::gtest_main Qt6::Core Threads::Threads unofficial::sqlite3::sqlite3)
+add_test(NAME directory_monitor_tests COMMAND directory_monitor_tests)

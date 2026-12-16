@@ -70,7 +70,10 @@ void RdcwFileWatcher::Stop() { fallback_.Stop(); }
 bool RdcwFileWatcher::Start(const std::filesystem::path& file, FileChangeNotify notify) {
     Stop();
     if (file.empty() || !notify) return false;
-    const auto directory = file.parent_path().empty() ? std::filesystem::current_path() : file.parent_path();
+    const bool watch_directory = std::filesystem::is_directory(file);
+    const auto directory = watch_directory
+        ? file
+        : (file.parent_path().empty() ? std::filesystem::current_path() : file.parent_path());
     const HANDLE directory_handle = CreateFileW(
         directory.c_str(), FILE_LIST_DIRECTORY,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -86,6 +89,7 @@ bool RdcwFileWatcher::Start(const std::filesystem::path& file, FileChangeNotify 
     }
     file_ = file;
     notify_ = std::move(notify);
+    watch_directory_ = watch_directory;
     directory_handle_ = directory_handle;
     stop_event_ = stop_event;
     io_event_ = io_event;
@@ -103,11 +107,13 @@ void RdcwFileWatcher::Stop() {
     directory_handle_ = nullptr;
     stop_event_ = nullptr;
     io_event_ = nullptr;
+    watch_directory_ = false;
     notify_ = {};
     file_.clear();
 }
 
 bool RdcwFileWatcher::is_target_file(const wchar_t* name, std::size_t length) const {
+    if (watch_directory_) return true;
     const auto target = file_.filename().wstring();
     return target.size() == length && _wcsnicmp(name, target.c_str(), length) == 0;
 }

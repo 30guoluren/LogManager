@@ -51,6 +51,7 @@ private:
     void* directory_handle_ = nullptr;
     void* stop_event_ = nullptr;
     void* io_event_ = nullptr;
+    bool watch_directory_ = false;
     std::thread thread_;
 #else
     PollingFileWatcher fallback_;
