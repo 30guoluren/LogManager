@@ -52,4 +52,16 @@ std::vector<std::string> SqlLogSource::modules() const {
     return storage_ ? storage_->distinct_modules(&error_) : std::vector<std::string>{};
 }
 
+std::vector<LogRecord> SqlLogSource::query_by_trace(const std::string& trace, std::size_t offset, std::size_t limit) const {
+    return storage_ ? storage_->query_by_trace(trace, offset, limit, &error_) : std::vector<LogRecord>{};
+}
+
+std::size_t SqlLogSource::trace_count(const std::string& trace) const {
+    return storage_ ? storage_->trace_count(trace, &error_) : 0;
+}
+
+std::size_t SqlLogSource::trace_source_file_count(const std::string& trace) const {
+    return storage_ ? storage_->trace_source_file_count(trace, &error_) : 0;
+}
+
 }  // namespace logmanager

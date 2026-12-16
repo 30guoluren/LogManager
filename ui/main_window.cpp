@@ -10,6 +10,11 @@
 
 #include <QComboBox>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QApplication>
+#include <QTimer>
+#include <QMenu>
+#include <QItemSelectionModel>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
@@ -35,6 +40,10 @@
 #include <QPointer>
 #include <QVBoxLayout>
 #include <QScrollBar>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QClipboard>
+#include <QApplication>
 #include <sstream>
 
 #include <set>
@@ -60,7 +69,7 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), model_(new LogTableModel(this)), table_(new QTableView(this)),
       search_edit_(new QLineEdit(this)), level_combo_(new QComboBox(this)),
       module_combo_(new QComboBox(this)), statistics_(new QLabel(this)),
-      directory_button_(nullptr), stop_button_(nullptr) {
+      directory_button_(nullptr), stop_button_(nullptr), trace_button_(nullptr) {
     monitor_ = std::make_unique<logmanager::LogMonitor>();
     directory_monitor_ = std::make_unique<logmanager::DirectoryMonitor>();
     connect(monitor_.get(), &logmanager::LogMonitor::recordsAppended, this, &MainWindow::handleAppended, Qt::QueuedConnection);
@@ -93,6 +102,11 @@ MainWindow::MainWindow(QWidget* parent)
     stop_button_->setVisible(false);
     toolbar->addWidget(stop_button_);
     connect(stop_button_, &QToolButton::clicked, this, &MainWindow::stopMonitoring);
+    trace_button_ = new QToolButton(toolbar);
+    trace_button_->setText(QStringLiteral("查看 trace 链路"));
+    trace_button_->setEnabled(false);
+    toolbar->addWidget(trace_button_);
+    connect(trace_button_, &QToolButton::clicked, this, &MainWindow::showTrace);
     auto* archive_button = new QToolButton(toolbar);
     archive_button->setText(QStringLiteral("归档清理"));
     toolbar->addWidget(archive_button);
@@ -157,6 +171,19 @@ MainWindow::MainWindow(QWidget* parent)
             &MainWindow::applyFilters);
 
     table_->setModel(model_);
+    connect(table_->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+        selected_trace_id_.clear();
+        const auto indexes = table_->selectionModel()->selectedRows();
+        const auto record = indexes.empty() ? std::nullopt : model_->record_at(indexes.front().row());
+        trace_button_->setEnabled(record && !record->trace_id.empty());
+        if (!record || record->trace_id.empty()) {
+            if (record) statusBar()->showMessage(QStringLiteral("该行无 trace_id"));
+            return;
+        }
+        selected_trace_id_ = record->trace_id;
+        if (const auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_))
+            statusBar()->showMessage(QStringLiteral("trace %1 命中 %2 条").arg(QString::fromStdString(selected_trace_id_)).arg(sql->trace_count(selected_trace_id_)));
+    });
     connect(table_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
         auto* bar = table_->verticalScrollBar();
         if (value >= bar->maximum() - 1) {
@@ -174,6 +201,18 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() { if (monitor_) monitor_->stop(); if (directory_monitor_) directory_monitor_->stop(); }
+
+bool MainWindow::runTraceSmoke() {
+    auto sql = std::make_shared<logmanager::SqlLogSource>();
+    const auto path = (std::filesystem::temp_directory_path() / "logmanager-trace-smoke.db").string();
+    std::vector<logmanager::LogRecord> rows{{"2026-01-01 00:00:00", logmanager::Level::info, "Smoke", "message", {}, "smoke.log", "smoke-trace"}};
+    if (!sql->init(path, rows).empty()) return false;
+    data_source_ = sql; model_->setDataSource(data_source_);
+    table_->selectRow(0); selected_trace_id_ = "smoke-trace";
+    QTimer::singleShot(0, this, [this] { showTrace(); });
+    QTimer::singleShot(100, this, [this] { for (auto* child : findChildren<QDialog*>()) if (child->isVisible()) child->accept(); });
+    return true;
+}
 
 void MainWindow::startMonitor(const std::string& file, const QString& db_path, bool use_rdcw) {
     directory_monitor_->stop();
@@ -279,6 +318,58 @@ void MainWindow::handleDirectorySourceChanged(int added, int removed, const QStr
     if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
         sql->invalidate_count(); updateModuleOptions(); model_->refresh(); updateStatistics({});
     }
+}
+
+void MainWindow::showTrace() {
+    const auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_);
+    if (!sql || selected_trace_id_.empty()) { statusBar()->showMessage(QStringLiteral("该行无 trace_id")); return; }
+    const auto trace = selected_trace_id_;
+    const auto total = sql->trace_count(trace);
+    const auto files = sql->trace_source_file_count(trace);
+    auto rows = sql->query_by_trace(trace, 0, total);
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Trace 链路: ") + QString::fromStdString(trace));
+    dialog.resize(1000, 600);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("trace_id: %1 | 命中 %2 条 | 涉及 %3 个文件")
+        .arg(QString::fromStdString(trace)).arg(total).arg(files), &dialog));
+    auto* table = new QTableWidget(static_cast<int>(rows.size()), 5, &dialog);
+    table->setHorizontalHeaderLabels({QStringLiteral("时间"), QStringLiteral("等级"), QStringLiteral("模块"), QStringLiteral("消息"), QStringLiteral("来源文件")});
+    QStringList exported;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& row = rows[i];
+        const auto separator = row.source_file.find_last_of("/\\");
+        const auto basename = separator == std::string::npos ? row.source_file : row.source_file.substr(separator + 1);
+        const auto timestamp = QString::fromStdString(row.timestamp);
+        const auto level = QString::fromLatin1(logmanager::level_name(row.level));
+        const auto module = QString::fromStdString(row.module);
+        const auto message = QString::fromStdString(row.message);
+        table->setItem(static_cast<int>(i), 0, new QTableWidgetItem(timestamp));
+        table->setItem(static_cast<int>(i), 1, new QTableWidgetItem(level));
+        table->setItem(static_cast<int>(i), 2, new QTableWidgetItem(module));
+        table->setItem(static_cast<int>(i), 3, new QTableWidgetItem(message));
+        table->setItem(static_cast<int>(i), 4, new QTableWidgetItem(QString::fromStdString(basename)));
+        exported << QStringLiteral("%1 [%2] [%3] %4").arg(timestamp, level, module, message);
+    }
+    table->setSortingEnabled(false);
+    table->horizontalHeader()->setStretchLastSection(true);
+    layout->addWidget(table);
+    auto* actions = new QHBoxLayout();
+    auto* copy = new QToolButton(&dialog); copy->setText(QStringLiteral("复制全部"));
+    auto* save = new QToolButton(&dialog); save->setText(QStringLiteral("导出 txt"));
+    auto* close = new QToolButton(&dialog); close->setText(QStringLiteral("关闭"));
+    actions->addWidget(copy); actions->addWidget(save); actions->addStretch(); actions->addWidget(close);
+    layout->addLayout(actions);
+    const auto text = exported.join('\n');
+    connect(copy, &QToolButton::clicked, &dialog, [text] { QApplication::clipboard()->setText(text); });
+    connect(save, &QToolButton::clicked, &dialog, [&dialog, text] {
+        const auto path = QFileDialog::getSaveFileName(&dialog, QStringLiteral("导出 trace 链路"), {}, QStringLiteral("Text files (*.txt)"));
+        if (path.isEmpty()) return;
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) file.write(text.toUtf8());
+    });
+    connect(close, &QToolButton::clicked, &dialog, &QDialog::accept);
+    dialog.exec();
 }
 
 void MainWindow::handleAppended(int count) {

@@ -13,6 +13,7 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QTimer>
 
 #include <iostream>
 #include <chrono>
@@ -39,6 +40,16 @@ std::optional<logmanager::Level> parse_level(const std::string& text) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string(argv[1]) == "--trace-smoke") {
+        QApplication application(argc, argv);
+        MainWindow window;
+        if (!window.runTraceSmoke()) return 1;
+        window.show();
+        QTimer::singleShot(400, &application, &QCoreApplication::quit);
+        const auto result = application.exec();
+        std::cout << "trace-smoke: dialog opened and closed under current Qt platform\n";
+        return result;
+    }
     if (argc == 4 && std::string(argv[1]) == "--selftest" && std::string(argv[2]) == "--perf") {
         using Clock = std::chrono::steady_clock;
         const std::filesystem::path file_path = std::filesystem::u8path(argv[3]);

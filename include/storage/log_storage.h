@@ -51,6 +51,7 @@ public:
                                      const std::string& module = {}, std::string* error = nullptr) const;
     std::vector<LogRecord> query_by_trace(const std::string& trace, std::size_t offset, std::size_t limit, std::string* error = nullptr) const;
     std::size_t trace_count(const std::string& trace, std::string* error = nullptr) const;
+    std::size_t trace_source_file_count(const std::string& trace, std::string* error = nullptr) const;
     std::size_t distinct_trace_count(const std::string& start = {}, const std::string& end = {}, std::string* error = nullptr) const;
     std::vector<LogRecord> export_range(const std::string& start, const std::string& end,
                                         std::string* error = nullptr) const;

@@ -286,11 +286,11 @@ std::vector<LogRecord> LogStorage::query_page(std::size_t offset, std::size_t li
     auto parts = make_where(levels, keyword, module, true);
     auto bindings = parts.binds; bindings.emplace_back(static_cast<std::int64_t>(limit)); bindings.emplace_back(static_cast<std::int64_t>(offset));
     std::vector<LogRecord> records;
-    const std::string base = "SELECT timestamp,level,module,message,source_file FROM logs WHERE 1=1" + parts.where + " ORDER BY timestamp LIMIT ? OFFSET ?";
+    const std::string base = "SELECT timestamp,level,module,message,source_file,trace_id FROM logs WHERE 1=1" + parts.where + " ORDER BY timestamp,id LIMIT ? OFFSET ?";
     if (!run_records(*db_, base, bindings, records, message) && !keyword.empty()) {
         parts = make_where(levels, keyword, module, false); bindings = parts.binds;
         bindings.emplace_back(static_cast<std::int64_t>(limit)); bindings.emplace_back(static_cast<std::int64_t>(offset)); records.clear();
-        run_records(*db_, "SELECT timestamp,level,module,message,source_file FROM logs WHERE 1=1" + parts.where + " ORDER BY timestamp LIMIT ? OFFSET ?", bindings, records, message);
+        run_records(*db_, "SELECT timestamp,level,module,message,source_file,trace_id FROM logs WHERE 1=1" + parts.where + " ORDER BY timestamp,id LIMIT ? OFFSET ?", bindings, records, message);
     }
     if (error) *error = message;
     return records;
@@ -310,6 +310,13 @@ std::vector<LogRecord> LogStorage::query_by_trace(const std::string& trace, std:
 std::size_t LogStorage::trace_count(const std::string& trace, std::string* error) const {
     std::vector<std::vector<SqlValue>> rows;
     const auto message = db_->query("SELECT COUNT(*) FROM logs WHERE trace_id=?", {trace}, rows);
+    if (error) *error = message;
+    return message.empty() && !rows.empty() ? static_cast<std::size_t>(std::get<std::int64_t>(rows[0][0])) : 0;
+}
+
+std::size_t LogStorage::trace_source_file_count(const std::string& trace, std::string* error) const {
+    std::vector<std::vector<SqlValue>> rows;
+    const auto message = db_->query("SELECT COUNT(DISTINCT source_file) FROM logs WHERE trace_id=?", {trace}, rows);
     if (error) *error = message;
     return message.empty() && !rows.empty() ? static_cast<std::size_t>(std::get<std::int64_t>(rows[0][0])) : 0;
 }

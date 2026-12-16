@@ -23,6 +23,7 @@ public:
 
     void setDataSource(std::shared_ptr<logmanager::LogDataSource> source);
     void refresh();
+    std::optional<logmanager::LogRecord> record_at(int row) const;
 
 private:
     std::shared_ptr<logmanager::LogDataSource> source_;

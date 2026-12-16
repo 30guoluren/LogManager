@@ -22,6 +22,7 @@ class QTableView;
 class QTimer;
 class QToolButton;
 class QCheckBox;
+class QToolButton;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -29,6 +30,7 @@ class MainWindow final : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
+    bool runTraceSmoke();
 
 private slots:
     void openFile();
@@ -36,6 +38,7 @@ private slots:
     void stopMonitoring();
     void applyFilters();
     void archiveCleanup();
+    void showTrace();
 
 private:
     void updateModuleOptions();
@@ -56,6 +59,8 @@ private:
     QToolButton* open_button_;
     QToolButton* directory_button_;
     QToolButton* stop_button_;
+    QToolButton* trace_button_;
+    std::string selected_trace_id_;
     std::vector<logmanager::LogRecord> records_;
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;

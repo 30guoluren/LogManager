@@ -23,6 +23,9 @@ public:
     std::size_t total_count(std::string* error = nullptr) const;
     const std::string& error() const noexcept { return error_; }
     std::vector<std::string> modules() const;
+    std::vector<LogRecord> query_by_trace(const std::string& trace, std::size_t offset, std::size_t limit) const;
+    std::size_t trace_count(const std::string& trace) const;
+    std::size_t trace_source_file_count(const std::string& trace) const;
     std::size_t count_query_calls() const noexcept { return count_query_calls_; }
 private:
     std::unique_ptr<LogStorage> storage_;

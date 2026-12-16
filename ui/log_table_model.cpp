@@ -1,6 +1,7 @@
 ﻿#include "log_table_model.h"
 
 #include <QString>
+#include <optional>
 
 LogTableModel::LogTableModel(QObject* parent) : QAbstractTableModel(parent) {}
 
@@ -64,4 +65,15 @@ void LogTableModel::refresh() {
     base_offset_ = static_cast<std::size_t>(-1);
     page_records_.clear();
     endResetModel();
+}
+
+std::optional<logmanager::LogRecord> LogTableModel::record_at(int row) const {
+    if (row < 0 || !source_ || static_cast<std::size_t>(row) >= source_->filtered_count()) return std::nullopt;
+    const auto page_offset = (static_cast<std::size_t>(row) / page_size_) * page_size_;
+    if (page_offset != base_offset_) {
+        base_offset_ = page_offset;
+        page_records_ = source_->fetch_page(base_offset_, page_size_);
+    }
+    const auto index = static_cast<std::size_t>(row) - base_offset_;
+    return index < page_records_.size() ? std::optional<logmanager::LogRecord>(page_records_[index]) : std::nullopt;
 }
