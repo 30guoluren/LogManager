@@ -33,6 +33,7 @@ struct LogRecord {
     std::string message;
     std::string raw_line;
     std::string source_file = {};
+    std::string trace_id = {};
 };
 
 }  // namespace logmanager

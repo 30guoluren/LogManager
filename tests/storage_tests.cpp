@@ -5,8 +5,10 @@
 #include "parser/log_filter.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
+#include <system_error>
 
 TEST(StorageTest, Fts5Available) {
     sqlite3* db = nullptr;
@@ -61,6 +63,64 @@ TEST(StorageTest, ImportAndQuery) {
     ASSERT_EQ(page.size(), 10U) << error;
     for (std::size_t i = 1; i < page.size(); ++i) EXPECT_LE(page[i-1].timestamp, page[i].timestamp);
     EXPECT_EQ(storage.count_total(logmanager::LogFilter::levels_at_or_above(logmanager::Level::warn), {}, {}, &error), 499U) << error;
+}
+
+TEST(StorageTest, TraceQueriesSortByTimestampThenIdAndCount) {
+    logmanager::LogStorage storage(":memory:"); ASSERT_TRUE(storage.init().empty());
+    std::vector<logmanager::LogRecord> rows{
+        {"2026-01-02", logmanager::Level::info, "M", "trace_id=abc second", {}, "x", "abc"},
+        {"2026-01-01", logmanager::Level::info, "M", "trace_id=abc first", {}, "x", "abc"},
+        {"2026-01-03", logmanager::Level::info, "M", "trace_id=other", {}, "x", "other"}};
+    std::string error;
+    ASSERT_EQ(storage.import_records(rows, &error), 3U) << error;
+    EXPECT_EQ(storage.trace_count("abc", &error), 2U) << error;
+    const auto found = storage.query_by_trace("abc", 0, 10, &error);
+    ASSERT_EQ(found.size(), 2U) << error;
+    EXPECT_EQ(found[0].timestamp, "2026-01-01");
+    EXPECT_EQ(found[1].timestamp, "2026-01-02");
+    EXPECT_EQ(found[0].trace_id, "abc");
+    EXPECT_EQ(storage.distinct_trace_count({}, {}, &error), 2U) << error;
+}
+
+TEST(StorageTest, TraceMigrationAddsColumnToLegacyFileDatabase) {
+    const auto path = (std::filesystem::temp_directory_path() / "logmanager_legacy_trace.db").string();
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    {
+        sqlite3* db = nullptr;
+        ASSERT_EQ(sqlite3_open(path.c_str(), &db), SQLITE_OK);
+        ASSERT_EQ(sqlite3_exec(db,
+                                "CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT,timestamp TEXT NOT NULL,"
+                                "level INTEGER NOT NULL,module TEXT NOT NULL,message TEXT NOT NULL,"
+                                "source_file TEXT NOT NULL DEFAULT ''); "
+                                "INSERT INTO logs(timestamp,level,module,message,source_file) "
+                                "VALUES('2026-01-01',2,'M','legacy row','x');",
+                                nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(db);
+    }
+    logmanager::LogStorage storage(path);
+    ASSERT_TRUE(storage.init().empty());
+    ASSERT_TRUE(storage.init().empty());  // second init: idempotent
+    std::string query_error;
+    const auto rows = storage.query_by_trace("", 0, 10, &query_error);
+    ASSERT_EQ(rows.size(), 1U) << query_error;
+    EXPECT_TRUE(rows.front().trace_id.empty());
+    EXPECT_EQ(storage.distinct_trace_count({}, {}, &query_error), 0U);
+    std::filesystem::remove(path, error);
+}
+
+TEST(StorageTest, TraceExtractionFromMessageMarker) {
+    logmanager::LogStorage storage(":memory:");
+    ASSERT_TRUE(storage.init().empty());
+    std::vector<logmanager::LogRecord> rows{
+        {"2026-01-01", logmanager::Level::info, "M", "request ok trace_id=deadbeef done", {}, "x", {}},
+        {"2026-01-01", logmanager::Level::info, "M", "traceid: 12345", {}, "x", {}},
+        {"2026-01-01", logmanager::Level::info, "M", "no marker here", {}, "x", {}}};
+    std::string error;
+    ASSERT_EQ(storage.import_records(rows, &error), 3U) << error;
+    EXPECT_EQ(storage.trace_count("deadbeef", &error), 1U) << error;
+    EXPECT_EQ(storage.trace_count("12345", &error), 1U) << error;
+    EXPECT_EQ(storage.distinct_trace_count({}, {}, &error), 2U) << error;
 }
 
 TEST(StorageTest, KeywordSearchMatchesModuleSubstring) {

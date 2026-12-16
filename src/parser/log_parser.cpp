@@ -327,10 +327,16 @@ std::optional<LogRecord> LogParser::parse_line(const std::string& line,
         else if (mapping.second == "level") level_text = value;
         else if (mapping.second == "module") module = value;
         else if (mapping.second == "message") message = value;
+        else if (mapping.first == "trace_id" || mapping.second == "trace_id") {}
     }
     // Custom format levels outside our standard enum (for example ERR) fall back to INFO.
     if (!parse_level(level_text)) level_text = "INFO";
-    return make_record(timestamp, level_text, module, message, line);
+    auto record = make_record(timestamp, level_text, module, message, line);
+    if (record) {
+        const auto found = format.mapping.find("trace_id");
+        if (found != format.mapping.end()) record->trace_id = matches[compiled->capture_indices.at(found->first)].str();
+    }
+    return record;
 }
 
 ParseResult LogParser::parse_stream(std::istream& input, const RegexFormat& format) {

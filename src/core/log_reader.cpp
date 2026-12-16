@@ -1,4 +1,5 @@
 #include "core/log_reader.h"
+#include "core/trace_extractor.h"
 #include "core/encoding.h"
 
 #include <algorithm>
@@ -167,6 +168,7 @@ LoadResult LogReader::load_file(const std::string& path, ParseFormat format) {
         }
     }
     result.ok = true;
+    extract_trace_ids(result.parse_result.records);
     return result;
 }
 

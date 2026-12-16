@@ -1,4 +1,5 @@
 #include "core/log_monitor.h"
+#include "core/trace_extractor.h"
 #include "core/writer_timestamp.h"
 
 #include "core/file_tailer.h"
@@ -131,6 +132,7 @@ void LogMonitor::run() {
                     pending.erase(0, last_newline + 1);
                     std::istringstream stream(complete);
                     auto parsed = regex_ ? LogParser::parse_stream(stream, *regex_) : LogParser::parse_stream(stream, format_);
+                    extract_trace_ids(parsed.records, regex_);
                     parse_error_count_ += parsed.error_count;
                     for (auto& record : parsed.records) record.source_file = file_.string();
                     const auto captured_us = std::chrono::duration_cast<std::chrono::microseconds>(

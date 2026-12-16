@@ -1,4 +1,5 @@
 #include "core/directory_monitor.h"
+#include "core/trace_extractor.h"
 
 #include "core/file_tailer.h"
 #include "core/file_watcher.h"
@@ -210,6 +211,7 @@ void DirectoryMonitor::run() {
                 std::istringstream stream(complete);
                 auto parsed = regex_ ? LogParser::parse_stream(stream, *regex_)
                                      : LogParser::parse_stream(stream, format_);
+                extract_trace_ids(parsed.records, regex_);
                 parse_error_count_ += parsed.error_count;
                 for (auto& record : parsed.records) record.source_file = path.string();
                 {
