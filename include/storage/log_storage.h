@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <tuple>
 
 namespace logmanager {
 
@@ -40,6 +41,8 @@ public:
                                      const std::vector<LogRecord>& records,
                                      std::string* error = nullptr);
     std::array<std::size_t, 6> level_counts(std::string* error = nullptr) const;
+    std::vector<std::tuple<std::string, std::array<std::size_t, 6>>> level_counts_by_minute(
+        const std::string& start = {}, const std::string& end = {}, std::string* error = nullptr) const;
     // Keyword search is FTS token hit OR module substring OR message substring;
     // the union is intentionally bounded by the indexed FTS path plus LIKE.
     // Worst-case cost on 1M rows is about 0.5s and is acceptable for this UI.

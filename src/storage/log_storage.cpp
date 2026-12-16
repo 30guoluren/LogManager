@@ -6,6 +6,7 @@
 #include <cctype>
 #include <sstream>
 #include <utility>
+#include <map>
 
 namespace logmanager {
 namespace {
@@ -268,6 +269,27 @@ std::array<std::size_t, 6> LogStorage::level_counts(std::string* error) const {
     }
     if (error) *error = message;
     return counts;
+}
+
+std::vector<std::tuple<std::string, std::array<std::size_t, 6>>> LogStorage::level_counts_by_minute(
+    const std::string& start, const std::string& end, std::string* error) const {
+    std::string sql = "SELECT substr(timestamp,1,16), level, COUNT(*) FROM logs WHERE 1=1";
+    std::vector<SqlValue> binds;
+    if (!start.empty()) { sql += " AND timestamp>=?"; binds.emplace_back(start); }
+    if (!end.empty()) { sql += " AND timestamp<=?"; binds.emplace_back(end); }
+    sql += " GROUP BY substr(timestamp,1,16), level ORDER BY substr(timestamp,1,16)";
+    std::vector<std::vector<SqlValue>> rows;
+    const auto message = db_->query(sql, binds, rows);
+    std::map<std::string, std::array<std::size_t, 6>> grouped;
+    for (const auto& row : rows) {
+        auto& counts = grouped[as_text(row[0])];
+        const auto level = std::get<std::int64_t>(row[1]);
+        if (level >= 0 && level < static_cast<std::int64_t>(counts.size())) counts[static_cast<std::size_t>(level)] = static_cast<std::size_t>(std::get<std::int64_t>(row[2]));
+    }
+    std::vector<std::tuple<std::string, std::array<std::size_t, 6>>> result;
+    for (auto& entry : grouped) result.emplace_back(entry.first, entry.second);
+    if (error) *error = message;
+    return result;
 }
 
 std::vector<std::string> LogStorage::distinct_modules(std::string* error) const {
