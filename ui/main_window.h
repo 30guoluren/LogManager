@@ -5,6 +5,7 @@
 #include "core/log_data_source.h"
 #include "storage/sql_log_source.h"
 #include "core/log_monitor.h"
+#include "core/directory_monitor.h"
 
 #include <QMainWindow>
 #include <array>
@@ -20,6 +21,7 @@ class LogTableModel;
 class QTableView;
 class QTimer;
 class QToolButton;
+class QCheckBox;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -30,6 +32,8 @@ public:
 
 private slots:
     void openFile();
+    void monitorDirectory();
+    void stopMonitoring();
     void applyFilters();
     void archiveCleanup();
 
@@ -39,6 +43,8 @@ private:
     void startMonitor(const std::string& file, const QString& db_path, bool use_rdcw = true);
     void handleAppended(int count);
     void handleFileState(int status);
+    void handleDirectoryAppended(int count);
+    void handleDirectorySourceChanged(int added, int removed, const QString& newest_path);
 
     LogTableModel* model_;
     QTableView* table_;
@@ -48,6 +54,8 @@ private:
     QLabel* statistics_;
     QTimer* search_timer_;
     QToolButton* open_button_;
+    QToolButton* directory_button_;
+    QToolButton* stop_button_;
     std::vector<logmanager::LogRecord> records_;
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;
@@ -56,6 +64,10 @@ private:
     std::size_t total_records_ = 0;
     std::array<std::size_t, 6> level_counts_{};
     std::unique_ptr<logmanager::LogMonitor> monitor_;
+    std::unique_ptr<logmanager::DirectoryMonitor> directory_monitor_;
+    logmanager::MonitorSource directory_source_;
+    int directory_file_count_ = 0;
+    QString directory_activity_;
     bool follow_bottom_ = true;
     std::size_t paused_new_rows_ = 0;
     QString file_state_notice_;

@@ -9,12 +9,15 @@
 #include "storage/sql_log_source.h"
 
 #include <QComboBox>
+#include <QCheckBox>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QDateTime>
 #include <QFile>
 #include <QTextStream>
 #include <array>
+#include <algorithm>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QDialog>
@@ -56,11 +59,20 @@ const char* level_label(logmanager::Level level) {
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), model_(new LogTableModel(this)), table_(new QTableView(this)),
       search_edit_(new QLineEdit(this)), level_combo_(new QComboBox(this)),
-      module_combo_(new QComboBox(this)), statistics_(new QLabel(this)) {
+      module_combo_(new QComboBox(this)), statistics_(new QLabel(this)),
+      directory_button_(nullptr), stop_button_(nullptr) {
     monitor_ = std::make_unique<logmanager::LogMonitor>();
+    directory_monitor_ = std::make_unique<logmanager::DirectoryMonitor>();
     connect(monitor_.get(), &logmanager::LogMonitor::recordsAppended, this, &MainWindow::handleAppended, Qt::QueuedConnection);
     connect(monitor_.get(), &logmanager::LogMonitor::fileStateChanged, this, &MainWindow::handleFileState, Qt::QueuedConnection);
     connect(monitor_.get(), &logmanager::LogMonitor::monitorError, this, [this](const QString& message) {
+        statusBar()->showMessage(QStringLiteral("监控错误: ") + message);
+    }, Qt::QueuedConnection);
+    connect(directory_monitor_.get(), &logmanager::DirectoryMonitor::rowsAppended,
+            this, &MainWindow::handleDirectoryAppended, Qt::QueuedConnection);
+    connect(directory_monitor_.get(), &logmanager::DirectoryMonitor::sourceChanged,
+            this, &MainWindow::handleDirectorySourceChanged, Qt::QueuedConnection);
+    connect(directory_monitor_.get(), &logmanager::DirectoryMonitor::monitorError, this, [this](const QString& message) {
         statusBar()->showMessage(QStringLiteral("监控错误: ") + message);
     }, Qt::QueuedConnection);
     setWindowTitle(QStringLiteral("LogManager"));
@@ -72,6 +84,24 @@ MainWindow::MainWindow(QWidget* parent)
     open_button->setText(QStringLiteral("打开文件"));
     toolbar->addWidget(open_button);
     connect(open_button, &QToolButton::clicked, this, &MainWindow::openFile);
+    directory_button_ = new QToolButton(toolbar);
+    directory_button_->setText(QStringLiteral("监控目录..."));
+    toolbar->addWidget(directory_button_);
+    connect(directory_button_, &QToolButton::clicked, this, &MainWindow::monitorDirectory);
+    stop_button_ = new QToolButton(toolbar);
+    stop_button_->setText(QStringLiteral("停止监控"));
+    stop_button_->setVisible(false);
+    toolbar->addWidget(stop_button_);
+    connect(stop_button_, &QToolButton::clicked, this, &MainWindow::stopMonitoring);
+    directory_button_ = new QToolButton(toolbar);
+    directory_button_->setText(QStringLiteral("监控目录..."));
+    toolbar->addWidget(directory_button_);
+    connect(directory_button_, &QToolButton::clicked, this, &MainWindow::monitorDirectory);
+    stop_button_ = new QToolButton(toolbar);
+    stop_button_->setText(QStringLiteral("停止监控"));
+    stop_button_->setVisible(false);
+    toolbar->addWidget(stop_button_);
+    connect(stop_button_, &QToolButton::clicked, this, &MainWindow::stopMonitoring);
     auto* archive_button = new QToolButton(toolbar);
     archive_button->setText(QStringLiteral("归档清理"));
     toolbar->addWidget(archive_button);
@@ -152,9 +182,10 @@ MainWindow::MainWindow(QWidget* parent)
     updateStatistics({});
 }
 
-MainWindow::~MainWindow() { if (monitor_) monitor_->stop(); }
+MainWindow::~MainWindow() { if (monitor_) monitor_->stop(); if (directory_monitor_) directory_monitor_->stop(); }
 
 void MainWindow::startMonitor(const std::string& file, const QString& db_path, bool use_rdcw) {
+    directory_monitor_->stop();
     if (!monitor_->start(std::filesystem::u8path(file), QFile::encodeName(db_path).toStdString(),
                          regex_format_ ? logmanager::ParseFormat::Text : logmanager::detect_format(file),
                          regex_format_, use_rdcw)) {
@@ -162,7 +193,101 @@ void MainWindow::startMonitor(const std::string& file, const QString& db_path, b
         return;
     }
     paused_new_rows_ = 0; follow_bottom_ = true; file_state_notice_.clear();
+    if (directory_monitor_) directory_monitor_->stop();
+    stop_button_->setVisible(true);
     statusBar()->showMessage(QStringLiteral("跟随中: %1").arg(QString::fromStdString(file)));
+}
+
+void MainWindow::stopMonitoring() {
+    monitor_->stop();
+    directory_monitor_->stop();
+    stop_button_->setVisible(false);
+    statusBar()->showMessage(QStringLiteral("监控已停止"));
+}
+
+void MainWindow::monitorDirectory() {
+    const auto directory = QFileDialog::getExistingDirectory(this, QStringLiteral("选择监控目录"));
+    if (directory.isEmpty()) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("目录监控设置"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* glob = new QLineEdit(QStringLiteral("*"), &dialog);
+    glob->setPlaceholderText(QStringLiteral("Glob（留空匹配全部）"));
+    auto* recursive = new QCheckBox(QStringLiteral("递归监控子目录"), &dialog);
+    auto* format = new QComboBox(&dialog);
+    format->addItem(QStringLiteral("自动检测"), -1);
+    format->addItem(QStringLiteral("Text"), static_cast<int>(logmanager::ParseFormat::Text));
+    format->addItem(QStringLiteral("JSON"), static_cast<int>(logmanager::ParseFormat::Json));
+    format->addItem(QStringLiteral("CSV"), static_cast<int>(logmanager::ParseFormat::Csv));
+    if (!opened_paths_.empty()) {
+        const auto index = format->findData(static_cast<int>(logmanager::detect_format(opened_paths_.back())));
+        if (index >= 0) format->setCurrentIndex(index);
+    }
+    auto* use_regex = new QCheckBox(QStringLiteral("使用当前高级正则格式"), &dialog);
+    use_regex->setEnabled(regex_format_.has_value());
+    use_regex->setChecked(regex_format_.has_value());
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(new QLabel(QStringLiteral("文件名 Glob 模式:"), &dialog));
+    layout->addWidget(glob); layout->addWidget(recursive);
+    layout->addWidget(new QLabel(QStringLiteral("解析格式:"), &dialog));
+    layout->addWidget(format); layout->addWidget(use_regex); layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    monitor_->stop(); directory_monitor_->stop();
+    directory_source_ = {std::filesystem::u8path(QFile::encodeName(directory).toStdString()),
+                         glob->text().toStdString(), recursive->isChecked()};
+    QDir().mkpath(QStringLiteral("index_cache/dirs"));
+    auto normalized = QDir(directory).canonicalPath();
+    if (normalized.isEmpty()) normalized = QDir(directory).absolutePath();
+    const auto digest = QCryptographicHash::hash(normalized.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+    const auto db_path = QStringLiteral("index_cache/dirs/%1.db").arg(QString::fromLatin1(digest));
+    auto sql_source = std::make_shared<logmanager::SqlLogSource>();
+    const auto open_error = sql_source->open(QFile::encodeName(db_path).toStdString());
+    if (!open_error.empty()) { statusBar()->showMessage(QString::fromStdString(open_error)); return; }
+    data_source_ = sql_source;
+    records_.clear(); parse_error_count_ = 0;
+    total_records_ = sql_source->total_count(); level_counts_ = sql_source->total_level_counts();
+    model_->setDataSource(data_source_); updateModuleOptions(); applyFilters();
+    auto parse_format = static_cast<logmanager::ParseFormat>(format->currentData().toInt());
+    if (format->currentData().toInt() < 0) {
+        const auto paths = logmanager::enumerate(directory_source_);
+        parse_format = paths.empty() ? logmanager::ParseFormat::Text : logmanager::detect_format(paths.front().string());
+    }
+    const bool custom_regex = use_regex->isChecked();
+    if (!directory_monitor_->start(directory_source_, QFile::encodeName(db_path).toStdString(),
+                                   custom_regex ? logmanager::ParseFormat::Text : parse_format,
+                                   custom_regex ? regex_format_ : std::nullopt, true)) {
+        statusBar()->showMessage(QStringLiteral("无法启动目录监控: ") + directory); return;
+    }
+    directory_file_count_ = static_cast<int>(logmanager::enumerate(directory_source_).size());
+    directory_activity_.clear(); paused_new_rows_ = 0; follow_bottom_ = true;
+    stop_button_->setVisible(true);
+    const auto pattern = glob->text().isEmpty() ? QStringLiteral("*") : glob->text();
+    statusBar()->showMessage(QStringLiteral("监控目录: %1 (%2, %3 个文件)").arg(directory, pattern).arg(directory_file_count_));
+}
+
+void MainWindow::handleDirectoryAppended(int count) {
+    handleAppended(count);
+    const auto pattern = directory_source_.glob.empty() ? QStringLiteral("*") : QString::fromStdString(directory_source_.glob);
+    statusBar()->showMessage(QStringLiteral("监控目录: %1 (%2, %3 个文件)%4")
+        .arg(QString::fromStdString(directory_source_.directory.string()), pattern)
+        .arg(directory_file_count_)
+        .arg(directory_activity_.isEmpty() ? QString() : QStringLiteral(" | 活动: ") + directory_activity_));
+}
+
+void MainWindow::handleDirectorySourceChanged(int added, int removed, const QString& newest_path) {
+    directory_file_count_ = std::max(0, directory_file_count_ + added - removed);
+    directory_activity_ = newest_path.isEmpty() ? QString() : QFileInfo(newest_path).fileName();
+    const auto pattern = directory_source_.glob.empty() ? QStringLiteral("*") : QString::fromStdString(directory_source_.glob);
+    statusBar()->showMessage(QStringLiteral("监控目录: %1 (%2, %3 个文件)%4")
+        .arg(QString::fromStdString(directory_source_.directory.string()), pattern)
+        .arg(directory_file_count_)
+        .arg(directory_activity_.isEmpty() ? QString() : QStringLiteral(" | 活动: ") + directory_activity_));
+    if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
+        sql->invalidate_count(); updateModuleOptions(); model_->refresh(); updateStatistics({});
+    }
 }
 
 void MainWindow::handleAppended(int count) {
@@ -210,6 +335,8 @@ void MainWindow::handleFileState(int status) {
 
 void MainWindow::openFile() {
     monitor_->stop();
+    directory_monitor_->stop();
+    stop_button_->setVisible(false);
     const auto paths = QFileDialog::getOpenFileNames(
         this, QStringLiteral("打开日志文件"), {}, QStringLiteral("日志文件 (*.log *.txt *.json *.csv);;所有文件 (*)"));
     if (paths.isEmpty()) {
