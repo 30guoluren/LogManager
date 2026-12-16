@@ -2,6 +2,7 @@
 #include "core/encoding.h"
 #include "core/file_tailer.h"
 #include "core/log_monitor.h"
+#include "core/directory_monitor.h"
 #include "core/log_data_source.h"
 #include "storage/sql_log_source.h"
 #include "storage/log_storage.h"
@@ -136,6 +137,57 @@ int main(int argc, char* argv[]) {
                   << "\nCapture latency samples: " << monitor.capture_latency_sample_count()
                   << "\nCapture latency P50 ms: " << monitor.percentile_capture_latency_ms(0.50)
                   << "\nCapture latency P95 ms: " << monitor.percentile_capture_latency_ms(0.95) << '\n';
+        return 0;
+    }
+    if (argc >= 4 && argc <= 6 && std::string(argv[1]) == "--tail-live-dir") {
+        int seconds = 0;
+        try { seconds = std::stoi(argv[3]); } catch (...) { seconds = 0; }
+        if (seconds <= 0) {
+            std::cerr << "Usage: LogManager --tail-live-dir <dir> <seconds> [glob] [--polling]\n";
+            return 2;
+        }
+        std::string glob = "*";
+        bool use_rdcw = true;
+        bool saw_glob = false;
+        for (int i = 4; i < argc; ++i) {
+            if (std::string(argv[i]) == "--polling") use_rdcw = false;
+            else if (!saw_glob) { glob = argv[i]; saw_glob = true; }
+            else { std::cerr << "Unknown tail-live-dir option: " << argv[i] << '\n'; return 2; }
+        }
+        QCoreApplication application(argc, argv);
+        logmanager::MonitorSource source{std::filesystem::u8path(argv[2]), glob, false};
+        const auto paths = logmanager::enumerate(source);
+        const auto format = paths.empty() ? logmanager::ParseFormat::Text
+            : logmanager::detect_format(paths.front().string());
+        logmanager::DirectoryMonitor monitor;
+        std::size_t appended = 0;
+        std::size_t added = 0;
+        std::size_t removed = 0;
+        QObject::connect(&monitor, &logmanager::DirectoryMonitor::rowsAppended,
+                         [&appended](int count) { appended += static_cast<std::size_t>(count); });
+        QObject::connect(&monitor, &logmanager::DirectoryMonitor::sourceChanged,
+                         [&added, &removed](int new_count, int removed_count, const QString&) {
+                             added += static_cast<std::size_t>(new_count);
+                             removed += static_cast<std::size_t>(removed_count);
+                         });
+        QObject::connect(&monitor, &logmanager::DirectoryMonitor::monitorError,
+                         [](const QString& error) { std::cerr << "Monitor error: " << error.toStdString() << '\n'; });
+        const auto db_path = (std::filesystem::temp_directory_path() / "logmanager-tail-live-dir.db").string();
+        if (!monitor.start(source, db_path, format, std::nullopt, use_rdcw)) {
+            std::cerr << "Unable to start directory monitor\n"; return 1;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+        while (std::chrono::steady_clock::now() < deadline) {
+            QCoreApplication::processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        monitor.stop();
+        QCoreApplication::processEvents();
+        std::cout << "Appended rows: " << appended
+                  << "\nParse errors: unavailable (not exposed by DirectoryMonitor)"
+                  << "\nCapture latency P50/P95 ms: unavailable (no writer timestamps in DirectoryMonitor)"
+                  << "\nDirectory files added: " << added
+                  << "\nDirectory files removed: " << removed << '\n';
         return 0;
     }
     if (argc == 4 && std::string(argv[1]) == "--tail") {
