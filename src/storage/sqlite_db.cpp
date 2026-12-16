@@ -39,6 +39,13 @@ SqlValue SqliteDb::Statement::value(int column) const {
 SqliteDb::SqliteDb(const std::string& path) {
     const int rc = sqlite3_open(path.c_str(), &db_);
     if (rc != SQLITE_OK) { open_error_ = db_ ? sqlite3_errmsg(db_) : sqlite3_errstr(rc); if (db_) { sqlite3_close(db_); db_ = nullptr; } }
+    else {
+        // Retry briefly on SQLITE_BUSY instead of failing the first blocked
+        // operation: concurrent readers (another process or test connection
+        // holding a read transaction) must not kill the monitor worker.
+        if (sqlite3_busy_timeout(db_, 5000) != SQLITE_OK && db_)
+            open_error_ = sqlite3_errmsg(db_);
+    }
 }
 SqliteDb::~SqliteDb() { if (db_) sqlite3_close(db_); }
 bool SqliteDb::is_open() const noexcept { return db_ != nullptr; }

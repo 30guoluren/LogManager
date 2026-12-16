@@ -49,6 +49,20 @@ bool FileTailer::Open(const std::filesystem::path& path) {
     return opened_;
 }
 
+bool FileTailer::Seek(std::uint64_t offset) {
+    if (!opened_) return false;
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path_, error);
+    if (error || offset > size) return false;
+    offset_ = offset;
+    tail_cache_.clear();
+    if (offset_ != 0) {
+        const auto cache_size = std::min<std::uint64_t>(64, offset_);
+        if (!read_at(offset_ - cache_size, static_cast<std::size_t>(cache_size), tail_cache_)) return false;
+    }
+    return true;
+}
+
 bool FileTailer::refresh_identity() {
     const auto id = identify_file(path_);
     if (id.empty()) return false;

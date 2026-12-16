@@ -184,8 +184,10 @@ int main(int argc, char* argv[]) {
         monitor.stop();
         QCoreApplication::processEvents();
         std::cout << "Appended rows: " << appended
-                  << "\nParse errors: unavailable (not exposed by DirectoryMonitor)"
-                  << "\nCapture latency P50/P95 ms: unavailable (no writer timestamps in DirectoryMonitor)"
+                  << "\nParse errors: " << monitor.parse_error_count()
+                  << "\nCapture latency samples: " << monitor.capture_latency_sample_count()
+                  << "\nCapture latency P50 ms: " << monitor.percentile_capture_latency_ms(0.50)
+                  << "\nCapture latency P95 ms: " << monitor.percentile_capture_latency_ms(0.95)
                   << "\nDirectory files added: " << added
                   << "\nDirectory files removed: " << removed << '\n';
         return 0;

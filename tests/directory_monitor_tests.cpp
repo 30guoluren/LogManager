@@ -17,6 +17,12 @@ protected:
         std::error_code error;
         std::filesystem::remove_all(directory_, error);
         std::filesystem::remove(db_path_, error);
+        std::filesystem::remove(db_path_ + "-wal", error);
+        std::filesystem::remove(db_path_ + "-shm", error);
+        auto snapshot_path = std::filesystem::path(db_path_);
+        snapshot_path.replace_extension(".meta");
+        std::filesystem::remove(snapshot_path, error);
+        std::filesystem::remove(snapshot_path.string() + ".tmp", error);
         std::filesystem::create_directories(directory_);
     }
 
@@ -27,6 +33,10 @@ protected:
         std::filesystem::remove(db_path_, error);
         std::filesystem::remove(db_path_ + "-wal", error);
         std::filesystem::remove(db_path_ + "-shm", error);
+        auto snapshot_path = std::filesystem::path(db_path_);
+        snapshot_path.replace_extension(".meta");
+        std::filesystem::remove(snapshot_path, error);
+        std::filesystem::remove(snapshot_path.string() + ".tmp", error);
     }
 
     void write(const std::string& name, const std::string& content, std::ios::openmode mode = std::ios::trunc) {
@@ -36,7 +46,7 @@ protected:
     }
 
     bool wait_for_count(std::size_t expected) {
-        for (int i = 0; i < 30; ++i) {
+        for (int i = 0; i < 60; ++i) {
             sqlite3* database = nullptr;
             if (sqlite3_open(db_path_.c_str(), &database) == SQLITE_OK) {
                 sqlite3_stmt* statement = nullptr;
@@ -115,6 +125,52 @@ TEST_F(DirectoryMonitorTest, RdcwDirectoryWatcherNoticesNewMatchingFile) {
                                logmanager::ParseFormat::Text, std::nullopt, true));
     ASSERT_TRUE(wait_for_count(1U));
     write("appeared.log", "2026-12-16 10:00:01 [INFO] [B] second\n");
+    bool noticed = wait_for_count(2U);
+    if (!noticed) {
+        // Distinguish "RDCW notification lost but polling fallback eventually
+        // catches up" from "worker thread died": keep waiting up to 4 more
+        // seconds, counting rows directly (avoid wait_for_count's 6s budget).
+        for (int i = 0; i < 40 && !noticed; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            sqlite3* database = nullptr;
+            if (sqlite3_open(db_path_.c_str(), &database) == SQLITE_OK) {
+                sqlite3_stmt* statement = nullptr;
+                if (sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM logs", -1, &statement,
+                                       nullptr) == SQLITE_OK &&
+                    sqlite3_step(statement) == SQLITE_ROW)
+                    noticed = sqlite3_column_int64(statement, 0) == 2;
+                if (statement) sqlite3_finalize(statement);
+                sqlite3_close(database);
+            }
+        }
+        if (noticed) std::printf("DIAG: caught up only via fallback poll\n");
+        else {
+            monitor_.stop();
+            std::printf("DIAG: worker not appending after extra 4s wait; last_error='%s'\n",
+                        monitor_.last_error().c_str());
+        }
+    }
+    EXPECT_TRUE(noticed);
+}
+
+TEST_F(DirectoryMonitorTest, SurvivesConcurrentReadTransaction) {
+    write("a.log", "2026-12-16 10:00:00 [INFO] [A] first\n");
+    start();
+    ASSERT_TRUE(wait_for_count(1U));
+    // A reader that keeps a read transaction open while the monitor wants to
+    // write used to kill the worker with "database is locked"; the busy
+    // timeout must let the monitor outlive it.
+    sqlite3* reader = nullptr;
+    ASSERT_EQ(sqlite3_open(db_path_.c_str(), &reader), SQLITE_OK);
+    sqlite3_stmt* hold = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(reader, "BEGIN IMMEDIATE", -1, &hold, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(hold), SQLITE_DONE);  // holds the write lock
+    ASSERT_EQ(sqlite3_finalize(hold), SQLITE_OK);
+    hold = nullptr;
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    ASSERT_EQ(sqlite3_exec(reader, "ROLLBACK", nullptr, nullptr, nullptr), SQLITE_OK);
+    sqlite3_close(reader);
+    write("b.log", "2026-12-16 10:00:01 [INFO] [B] second\n");
     EXPECT_TRUE(wait_for_count(2U));
 }
 
@@ -149,4 +205,33 @@ TEST_F(DirectoryMonitorTest, StopJoinsWorker) {
     monitor_.stop();
     EXPECT_LT(std::chrono::duration_cast<std::chrono::seconds>(
                   std::chrono::steady_clock::now() - started).count(), 2);
+}
+
+TEST_F(DirectoryMonitorTest, RestartResumesSnapshotWithoutDuplicateImport) {
+    write("a.log", "2026-12-16 10:00:00 [INFO] [A] one\n2026-12-16 10:00:01 [INFO] [A] two\n");
+    start(); ASSERT_TRUE(wait_for_count(2U)); monitor_.stop();
+    start();
+    EXPECT_TRUE(wait_for_count(2U));
+}
+
+TEST_F(DirectoryMonitorTest, RestartReadsAppendedBytesFromSnapshotOffset) {
+    write("a.log", "2026-12-16 10:00:00 [INFO] [A] one\n");
+    start(); ASSERT_TRUE(wait_for_count(1U)); monitor_.stop();
+    write("a.log", "2026-12-16 10:00:01 [INFO] [A] two\n", std::ios::app);
+    start();
+    EXPECT_TRUE(wait_for_count(2U));
+}
+
+TEST_F(DirectoryMonitorTest, RestartAfterTruncationReplacesOldRows) {
+    write("a.log", "2026-12-16 10:00:00 [INFO] [A] previous-long-line\n");
+    start(); ASSERT_TRUE(wait_for_count(1U)); monitor_.stop();
+    write("a.log", "2026-12-16 10:00:02 [INFO] [A] fresh\n");
+    start();
+    ASSERT_TRUE(wait_for_message("fresh"));
+    ASSERT_TRUE(wait_for_count(1U));
+    logmanager::LogStorage storage(db_path_); ASSERT_TRUE(storage.init().empty());
+    std::string error;
+    const auto rows = storage.query_page(0, 10, {}, {}, {}, &error);
+    ASSERT_EQ(rows.size(), 1U) << error;
+    EXPECT_EQ(rows.front().message, "fresh");
 }

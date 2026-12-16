@@ -1,4 +1,5 @@
 #include "core/log_monitor.h"
+#include "core/writer_timestamp.h"
 
 #include "core/file_tailer.h"
 #include "core/file_watcher.h"
@@ -11,26 +12,6 @@
 #include <cstdint>
 #include <cmath>
 #include <sstream>
-
-namespace {
-
-std::optional<std::uint64_t> writer_timestamp_us(const std::string& message) {
-    constexpr char marker[] = "[__write_us=";
-    const auto begin = message.find(marker);
-    if (begin == std::string::npos) return std::nullopt;
-    const auto value_begin = begin + sizeof(marker) - 1;
-    const auto value_end = message.find(']', value_begin);
-    if (value_end == std::string::npos || value_end == value_begin) return std::nullopt;
-    try {
-        std::size_t parsed = 0;
-        const auto value = std::stoull(message.substr(value_begin, value_end - value_begin), &parsed);
-        return parsed == value_end - value_begin ? std::optional<std::uint64_t>(value) : std::nullopt;
-    } catch (...) {
-        return std::nullopt;
-    }
-}
-
-}  // namespace
 
 namespace logmanager {
 LogMonitor::LogMonitor(QObject* parent) : QObject(parent) {}
@@ -157,7 +138,7 @@ void LogMonitor::run() {
                     {
                         std::lock_guard<std::mutex> lock(capture_latency_mutex_);
                         for (const auto& record : parsed.records) {
-                            if (const auto written_us = writer_timestamp_us(record.message)) {
+                            if (const auto written_us = logmanager::writer_timestamp_us(record.message)) {
                                 if (captured_us >= static_cast<std::int64_t>(*written_us))
                                     capture_latency_us_.push_back(static_cast<std::uint64_t>(captured_us) - *written_us);
                             }

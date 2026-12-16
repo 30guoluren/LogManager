@@ -15,6 +15,8 @@ struct TailerState {
 class FileTailer {
 public:
     bool Open(const std::filesystem::path& path);
+    bool Seek(std::uint64_t offset);
+    std::uint64_t offset() const noexcept { return offset_; }
     TailerState Poll();
 
 private:

@@ -13,6 +13,8 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <cstdint>
+#include <vector>
 
 namespace logmanager {
 
@@ -27,6 +29,12 @@ public:
                std::optional<RegexFormat> regex = std::nullopt,
                bool use_rdcw = true);
     void stop();
+    std::size_t parse_error_count() const noexcept { return parse_error_count_.load(); }
+    std::size_t capture_latency_sample_count() const noexcept;
+    double percentile_capture_latency_ms(double percentile) const noexcept;
+    // Set directly on the worker thread when it terminates via exception;
+    // safe to read after stop() has joined the worker.
+    const std::string& last_error() const noexcept { return last_error_; }
 
 signals:
     void rowsAppended(int count);
@@ -47,6 +55,10 @@ private:
     std::mutex wake_mutex_;
     std::condition_variable wake_condition_;
     bool wake_requested_ = false;
+    std::atomic<std::size_t> parse_error_count_{0};
+    mutable std::mutex latency_mutex_;
+    std::vector<std::uint64_t> capture_latency_us_;
+    std::string last_error_;  // written by the worker thread; valid after stop()
 };
 
 }  // namespace logmanager

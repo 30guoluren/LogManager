@@ -2,12 +2,18 @@
 
 #include "core/file_tailer.h"
 #include "core/file_watcher.h"
+#include "core/writer_timestamp.h"
 #include "parser/log_parser.h"
 #include "storage/log_storage.h"
 
 #include <QMetaObject>
 
 #include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <map>
 #include <sstream>
 #include <utility>
 
@@ -16,10 +22,65 @@ namespace logmanager {
 struct DirectoryMonitor::TrackedFile {
     FileTailer tailer;
     std::string pending;
+    std::uint64_t consumed_offset = 0;
 };
+
+namespace {
+struct Snapshot { std::uintmax_t size; std::int64_t mtime; std::uint64_t offset; };
+std::string hex_path(const std::string& value) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string result; result.reserve(value.size() * 2);
+    for (unsigned char ch : value) { result += digits[ch >> 4]; result += digits[ch & 15]; }
+    return result;
+}
+std::string unhex_path(const std::string& value) {
+    std::string result;
+    for (std::size_t i = 0; i + 1 < value.size(); i += 2)
+        result += static_cast<char>(std::stoi(value.substr(i, 2), nullptr, 16));
+    return result;
+}
+std::map<std::string, Snapshot> load_snapshot(const std::string& file) {
+    std::map<std::string, Snapshot> result;
+    std::ifstream input(file);
+    std::string path; Snapshot item{};
+    while (input >> path >> item.size >> item.mtime >> item.offset)
+        result.emplace(unhex_path(path), item);
+    return result;
+}
+void save_snapshot(const std::string& file, const std::map<std::string, Snapshot>& entries) {
+    const auto temporary = file + ".tmp";
+    { std::ofstream output(temporary, std::ios::trunc);
+      if (!output) return;
+      for (const auto& [path, item] : entries)
+          output << hex_path(path) << '\t' << item.size << '\t' << item.mtime << '\t' << item.offset << '\n';
+      output.flush(); if (!output) return; }
+    std::error_code error;
+    std::filesystem::rename(temporary, file, error);
+    if (error) { std::filesystem::remove(file, error); error.clear(); std::filesystem::rename(temporary, file, error); }
+}
+std::int64_t mtime_ticks(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(path, error);
+    return error ? 0 : static_cast<std::int64_t>(time.time_since_epoch().count());
+}
+}
 
 DirectoryMonitor::DirectoryMonitor(QObject* parent) : QObject(parent) {}
 DirectoryMonitor::~DirectoryMonitor() { stop(); }
+
+std::size_t DirectoryMonitor::capture_latency_sample_count() const noexcept {
+    std::lock_guard<std::mutex> lock(latency_mutex_);
+    return capture_latency_us_.size();
+}
+
+double DirectoryMonitor::percentile_capture_latency_ms(double percentile) const noexcept {
+    std::vector<std::uint64_t> samples;
+    { std::lock_guard<std::mutex> lock(latency_mutex_); samples = capture_latency_us_; }
+    if (samples.empty()) return 0.0;
+    std::sort(samples.begin(), samples.end());
+    const auto rank = static_cast<std::size_t>(std::ceil(std::clamp(percentile, 0.0, 1.0) * samples.size()));
+    return static_cast<double>(samples[rank == 0 ? 0 : std::min(rank - 1, samples.size() - 1)]) / 1000.0;
+}
 
 bool DirectoryMonitor::start(const MonitorSource& source, const std::string& db_path,
                              ParseFormat format, std::optional<RegexFormat> regex,
@@ -32,6 +93,8 @@ bool DirectoryMonitor::start(const MonitorSource& source, const std::string& db_
     format_ = format;
     regex_ = std::move(regex);
     use_rdcw_ = use_rdcw;
+    parse_error_count_ = 0;
+    { std::lock_guard<std::mutex> lock(latency_mutex_); capture_latency_us_.clear(); }
     stopping_ = false;
     {
         std::lock_guard<std::mutex> lock(wake_mutex_);
@@ -49,6 +112,10 @@ void DirectoryMonitor::stop() {
 
 void DirectoryMonitor::run() {
     try {
+        auto snapshot_path = std::filesystem::path(db_path_);
+        snapshot_path.replace_extension(".meta");
+        const auto snapshot_file = snapshot_path.string();
+        auto snapshot = load_snapshot(snapshot_file);
         LogStorage storage(db_path_);
         const auto init_error = storage.init();
         if (!init_error.empty()) throw std::runtime_error(init_error);
@@ -91,6 +158,7 @@ void DirectoryMonitor::run() {
                     std::string error;
                     storage.replace_source_file(current->first.string(), {}, &error);
                     if (!error.empty()) throw std::runtime_error(error);
+                    snapshot.erase(current->first.string());
                     current = tracked.erase(current);
                     ++removed;
                 } else {
@@ -105,6 +173,17 @@ void DirectoryMonitor::run() {
                         tracked.erase(entry);
                         continue;
                     }
+                    const auto saved = snapshot.find(path.string());
+                    std::error_code size_error;
+                    const auto size = std::filesystem::file_size(path, size_error);
+                    if (saved != snapshot.end() && !size_error && size >= saved->second.size &&
+                        mtime_ticks(path) == saved->second.mtime && entry->second.tailer.Seek(saved->second.offset)) {
+                        entry->second.consumed_offset = saved->second.offset;
+                    } else {
+                        std::string error;
+                        storage.replace_source_file(path.string(), {}, &error);
+                        if (!error.empty()) throw std::runtime_error(error);
+                    }
                     ++added;
                     newest = path;
                 }
@@ -116,18 +195,31 @@ void DirectoryMonitor::run() {
                     storage.replace_source_file(path.string(), {}, &error);
                     if (!error.empty()) throw std::runtime_error(error);
                     entry->second.pending.clear();
+                    entry->second.consumed_offset = 0;
                 }
                 if (state.status != TailerState::Status::Added || state.new_text.empty()) continue;
 
+                const auto captured_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
                 entry->second.pending += state.new_text;
                 const auto last_newline = entry->second.pending.find_last_of('\n');
                 if (last_newline == std::string::npos) continue;
                 const auto complete = entry->second.pending.substr(0, last_newline + 1);
                 entry->second.pending.erase(0, last_newline + 1);
+                entry->second.consumed_offset = entry->second.tailer.offset() - entry->second.pending.size();
                 std::istringstream stream(complete);
                 auto parsed = regex_ ? LogParser::parse_stream(stream, *regex_)
                                      : LogParser::parse_stream(stream, format_);
+                parse_error_count_ += parsed.error_count;
                 for (auto& record : parsed.records) record.source_file = path.string();
+                {
+                    std::lock_guard<std::mutex> lock(latency_mutex_);
+                    for (const auto& record : parsed.records) {
+                        if (const auto written = writer_timestamp_us(record.message); written && captured_us >= 0 &&
+                            static_cast<std::uint64_t>(captured_us) >= *written)
+                            capture_latency_us_.push_back(static_cast<std::uint64_t>(captured_us) - *written);
+                    }
+                }
                 if (parsed.records.empty()) continue;
                 std::string error;
                 const auto count = storage.append_batch(parsed.records, &error);
@@ -136,14 +228,28 @@ void DirectoryMonitor::run() {
                                           Qt::QueuedConnection);
             }
 
+            for (const auto& [path, file] : tracked) {
+                std::error_code size_error;
+                const auto size = std::filesystem::file_size(path, size_error);
+                if (!size_error) snapshot[path.string()] = {size, mtime_ticks(path), file.consumed_offset};
+            }
+            save_snapshot(snapshot_file, snapshot);
+
             if (added != 0 || removed != 0) {
                 QMetaObject::invokeMethod(this, [this, added, removed, newest] {
                     emit sourceChanged(added, removed, QString::fromStdString(newest.string()));
                 }, Qt::QueuedConnection);
             }
         }
+        for (const auto& [path, file] : tracked) {
+            std::error_code size_error;
+            const auto size = std::filesystem::file_size(path, size_error);
+            if (!size_error) snapshot[path.string()] = {size, mtime_ticks(path), file.consumed_offset};
+        }
+        save_snapshot(snapshot_file, snapshot);
     } catch (const std::exception& ex) {
         stopping_ = true;
+        last_error_ = ex.what();
         const auto message = QString::fromLocal8Bit(ex.what());
         QMetaObject::invokeMethod(this, [this, message] { emit monitorError(message); }, Qt::QueuedConnection);
     }
