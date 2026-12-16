@@ -160,3 +160,8 @@ add_executable(tailer_tests tests/tailer_tests.cpp src/core/file_tailer.cpp src/
 target_include_directories(tailer_tests PRIVATE include)
 target_link_libraries(tailer_tests PRIVATE GTest::gtest_main)
 add_test(NAME tailer_tests COMMAND tailer_tests)
+
+add_executable(monitor_tests tests/monitor_tests.cpp src/core/monitor_source.cpp)
+target_include_directories(monitor_tests PRIVATE include)
+target_link_libraries(monitor_tests PRIVATE GTest::gtest_main)
+add_test(NAME monitor_tests COMMAND monitor_tests)
