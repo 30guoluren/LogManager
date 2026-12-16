@@ -36,9 +36,15 @@ TEST(StorageTest, GroupsLevelCountsByMinuteInTimeOrder) {
     EXPECT_EQ(std::get<1>(all[0])[static_cast<std::size_t>(logmanager::Level::error)], 0U);
     EXPECT_EQ(std::get<0>(all[1]), "2026-12-16 10:02");
     EXPECT_EQ(std::get<1>(all[1])[static_cast<std::size_t>(logmanager::Level::error)], 2U);
-    const auto window = storage.level_counts_by_minute("2026-12-16 10:02", "2026-12-16 10:02\xff", &error);
-    ASSERT_EQ(window.size(), 1U) << error;
-    EXPECT_EQ(std::get<1>(window[0])[static_cast<std::size_t>(logmanager::Level::fatal)], 1U);
+    // Boundary minutes are included on both ends (comparison happens at
+    // minute granularity, so "10:01"/"10:02" bounds keep their own rows).
+    const auto window = storage.level_counts_by_minute("2026-12-16 10:01", "2026-12-16 10:02", &error);
+    ASSERT_EQ(window.size(), 2U) << error;
+    EXPECT_EQ(std::get<1>(window[0])[static_cast<std::size_t>(logmanager::Level::info)], 1U);
+    EXPECT_EQ(std::get<1>(window[1])[static_cast<std::size_t>(logmanager::Level::fatal)], 1U);
+    const auto single_minute = storage.level_counts_by_minute("2026-12-16 10:02", "2026-12-16 10:02", &error);
+    ASSERT_EQ(single_minute.size(), 1U) << error;
+    EXPECT_EQ(std::get<1>(single_minute[0])[static_cast<std::size_t>(logmanager::Level::error)], 2U);
 }
 
 namespace {

@@ -273,10 +273,14 @@ std::array<std::size_t, 6> LogStorage::level_counts(std::string* error) const {
 
 std::vector<std::tuple<std::string, std::array<std::size_t, 6>>> LogStorage::level_counts_by_minute(
     const std::string& start, const std::string& end, std::string* error) const {
+    // Compare at minute granularity: the window bounds are minute strings
+    // ("YYYY-MM-DD HH:MM") but stored timestamps carry ":SS"; a raw string
+    // comparison would exclude the boundary minute's own rows ("HH:MM:00"
+    // sorts after "HH:MM").
     std::string sql = "SELECT substr(timestamp,1,16), level, COUNT(*) FROM logs WHERE 1=1";
     std::vector<SqlValue> binds;
-    if (!start.empty()) { sql += " AND timestamp>=?"; binds.emplace_back(start); }
-    if (!end.empty()) { sql += " AND timestamp<=?"; binds.emplace_back(end); }
+    if (!start.empty()) { sql += " AND substr(timestamp,1,16)>=?"; binds.emplace_back(start.substr(0, 16)); }
+    if (!end.empty()) { sql += " AND substr(timestamp,1,16)<=?"; binds.emplace_back(end.substr(0, 16)); }
     sql += " GROUP BY substr(timestamp,1,16), level ORDER BY substr(timestamp,1,16)";
     std::vector<std::vector<SqlValue>> rows;
     const auto message = db_->query(sql, binds, rows);

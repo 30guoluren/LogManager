@@ -53,8 +53,10 @@ int main(int argc, char* argv[]) {
         const auto stamp=[](auto time) { const auto t=std::chrono::system_clock::to_time_t(time); std::tm value{}; localtime_s(&value,&t); char text[20]{}; std::strftime(text,sizeof(text),"%Y-%m-%d %H:%M",&value); return std::string(text); };
         std::string error; const auto rows=storage.level_counts_by_minute(stamp(start),stamp(end),&error);
         if(!error.empty()) { std::cerr << error << '\n'; return 1; }
+        std::cerr << "window: " << stamp(start) << " .. " << stamp(end) << " (" << minutes << "m)\n";
         std::cout << std::left << std::setw(16) << "Minute" << std::right << std::setw(8) << "TRACE" << std::setw(8) << "DEBUG" << std::setw(8) << "INFO" << std::setw(8) << "WARN" << std::setw(8) << "ERROR" << std::setw(8) << "FATAL" << '\n';
         for(const auto& row:rows) { std::cout << std::left << std::setw(16) << std::get<0>(row); for(auto count:std::get<1>(row)) std::cout << std::right << std::setw(8) << count; std::cout << '\n'; }
+        if (rows.empty()) std::cout << "(no rows in window)\n";
         return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "--trace-smoke") {
