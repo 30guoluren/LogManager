@@ -50,7 +50,15 @@ int main(int argc, char* argv[]) {
         if (const auto error=storage.init(); !error.empty()) { std::cerr << error << '\n'; return 1; }
         const auto end=std::chrono::system_clock::now();
         const auto start=end-std::chrono::minutes(minutes);
-        const auto stamp=[](auto time) { const auto t=std::chrono::system_clock::to_time_t(time); std::tm value{}; localtime_s(&value,&t); char text[20]{}; std::strftime(text,sizeof(text),"%Y-%m-%d %H:%M",&value); return std::string(text); };
+        const auto stamp=[](auto time) {
+            const auto t=std::chrono::system_clock::to_time_t(time);
+            std::tm value{};
+#ifdef _WIN32
+            localtime_s(&value,&t);
+#else
+            localtime_r(&t,&value);
+#endif
+            char text[20]{}; std::strftime(text,sizeof(text),"%Y-%m-%d %H:%M",&value); return std::string(text); };
         std::string error; const auto rows=storage.level_counts_by_minute(stamp(start),stamp(end),&error);
         if(!error.empty()) { std::cerr << error << '\n'; return 1; }
         std::cerr << "window: " << stamp(start) << " .. " << stamp(end) << " (" << minutes << "m)\n";
