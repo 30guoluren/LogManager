@@ -100,6 +100,15 @@ ctest --test-dir build --output-on-failure
 
 当前回归结果为 8/8 通过。静态检查配置位于根目录 `.clang-tidy`，检查范围为 `include/src/ui/app`，不纳入 `tests/tools`。
 
+### GitHub Actions CI
+
+`.github/workflows/ci.yml` 在每次 push/PR 时于 Ubuntu runner 上执行两个 job：
+
+- **build-test**：安装 Qt 6（官方源优先，缺包回落社区 `apt.q6.org` 源）、vcpkg 完整克隆并 pin 到 `vcpkg.json` 的 `builtin-baseline`（triplet `x64-linux`）、Release 构建全部目标，运行 8 个 ctest 目标。
+- **asan**：同一依赖环境，Debug + `-fsanitize=address` 构建并运行 8 个 gtest 目标（`ASAN_OPTIONS` 关闭 LeakSanitizer）。
+
+Linux 平台差异由 CI 兜底：GBK/UTF-16 转码在非 Windows 走 `iconv`（`GB18030` 超集），`FileTailer` 文件身份用 `st_dev:st_ino`（等价 Windows 的卷序列号 + MFT index）。
+
 ## 运行
 
 以下命令均从仓库根目录执行；PowerShell 也可使用 `.` 作为当前目录前缀。
@@ -174,7 +183,7 @@ ctest --test-dir build --output-on-failure
 
 - **1GB 性能矩阵未测**：本机资源受限，待可用物理内存达到 `>= 8 GB` 后补测。
 - **大文件记录集仍占内存**：输入/转码已流式化，但 `LoadResult` 需要返回完整记录集合；后续可考虑 SQLite 流式导入/分页解析，进一步降低记录存储峰值。
-- **CMake 本地硬编码路径**：Qt、MinGW、vcpkg 和 winpthread 路径面向当前本地开发环境；跨平台 CI 与环境探测待做。
+- **CMake 本地开发路径**：Windows 侧 Qt、MinGW、winpthread 路径仅在对应文件存在时生效（`EXISTS` 条件），Linux/CI 走默认探测；vcpkg 依赖版本由 `vcpkg.json` 锁住，CI 完整克隆并 pin 到 `builtin-baseline`，跨平台构建已由 GitHub Actions 验证。
 - **关键字搜索最坏约 0.5 秒**：1M 行下使用 FTS5 整词命中与模块/消息 LIKE 子串兜底的并集，最坏情况需要扫描数据，当前可接受。
 - **实时监控延迟已达标**：Windows 默认 `ReadDirectoryChangesW` 目录 watcher（25ms 文件属性检查与 2s 全量兜底保留），`LogMonitor` 工作循环按通知唤醒；100ms 写入间隔实测 P50 `23.485 ms`、P95 `27.511 ms`（目标 <100ms）；500ms 轮询对照 P50 `245.14 ms`、P95 `486.731 ms`。`--polling` 可回退轮询。
 

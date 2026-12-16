@@ -269,9 +269,9 @@ logs
 工具：
 
 - GoogleTest
-- AddressSanitizer（CI 中用 Ubuntu + clang 跑；Windows/MinGW 本地只做普通构建）
+- AddressSanitizer（GitHub Actions CI：Ubuntu 侧 Debug + `-fsanitize=address` 构建并运行 8 个 gtest 目标，已全绿；Windows/MinGW 本地只做普通构建）
 - clang-tidy
-- GitHub Actions（Ubuntu 侧安装 Qt 6 用官方 apt repo，Windows 侧用 Qt 官方提供包 + MinGW）
+- GitHub Actions（`.github/workflows/ci.yml`：Ubuntu 侧 Qt 6 官方 apt 源、缺包时回落社区 `apt.q6.org` 源；vcpkg 完整克隆并 pin 到 `vcpkg.json` 的 `builtin-baseline`，triplet `x64-linux`；`build-test` + `asan` 两个 job，2026-12-16 全绿）
 
 ## 第八阶段：完善项目文档
 
