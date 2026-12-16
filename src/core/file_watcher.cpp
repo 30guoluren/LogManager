@@ -63,17 +63,33 @@ bool RdcwFileWatcher::Start(const std::filesystem::path& file, FileChangeNotify 
     return fallback_.Start(file, std::move(notify));
 }
 
+bool RdcwFileWatcher::StartDirectory(const std::filesystem::path& directory, FileChangeNotify notify) {
+    return fallback_.Start(directory, std::move(notify));
+}
+
 void RdcwFileWatcher::Stop() { fallback_.Stop(); }
 
 #else
 
 bool RdcwFileWatcher::Start(const std::filesystem::path& file, FileChangeNotify notify) {
+    return start(file, std::move(notify), false);
+}
+
+bool RdcwFileWatcher::StartDirectory(const std::filesystem::path& directory, FileChangeNotify notify) {
+    return start(directory, std::move(notify), true);
+}
+
+bool RdcwFileWatcher::start(const std::filesystem::path& path, FileChangeNotify notify,
+                            bool watch_directory) {
     Stop();
-    if (file.empty() || !notify) return false;
-    const bool watch_directory = std::filesystem::is_directory(file);
+    if (path.empty() || !notify) return false;
+    if (watch_directory) {
+        std::error_code error;
+        if (!std::filesystem::is_directory(path, error) || error) return false;
+    }
     const auto directory = watch_directory
-        ? file
-        : (file.parent_path().empty() ? std::filesystem::current_path() : file.parent_path());
+        ? path
+        : (path.parent_path().empty() ? std::filesystem::current_path() : path.parent_path());
     const HANDLE directory_handle = CreateFileW(
         directory.c_str(), FILE_LIST_DIRECTORY,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -87,7 +103,7 @@ bool RdcwFileWatcher::Start(const std::filesystem::path& file, FileChangeNotify 
         CloseHandle(directory_handle);
         return false;
     }
-    file_ = file;
+    file_ = path;
     notify_ = std::move(notify);
     watch_directory_ = watch_directory;
     directory_handle_ = directory_handle;

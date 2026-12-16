@@ -108,6 +108,16 @@ TEST_F(DirectoryMonitorTest, TakesOverNewMatchingFile) {
     EXPECT_TRUE(wait_for_count(2U));
 }
 
+TEST_F(DirectoryMonitorTest, RdcwDirectoryWatcherNoticesNewMatchingFile) {
+    write("initial.log", "2026-12-16 10:00:00 [INFO] [A] first\n");
+    source_ = {directory_, "*.log", false};
+    ASSERT_TRUE(monitor_.start(source_, db_path_,
+                               logmanager::ParseFormat::Text, std::nullopt, true));
+    ASSERT_TRUE(wait_for_count(1U));
+    write("appeared.log", "2026-12-16 10:00:01 [INFO] [B] second\n");
+    EXPECT_TRUE(wait_for_count(2U));
+}
+
 TEST_F(DirectoryMonitorTest, RollingReplacementDoesNotDuplicateRows) {
     write("a.log", "2026-12-16 10:00:00 [INFO] [A] old\n");
     start();

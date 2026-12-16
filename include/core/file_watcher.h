@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace logmanager {
 
@@ -15,6 +16,9 @@ class FileWatcher {
 public:
     virtual ~FileWatcher() = default;
     virtual bool Start(const std::filesystem::path& file, FileChangeNotify notify) = 0;
+    virtual bool StartDirectory(const std::filesystem::path& directory, FileChangeNotify notify) {
+        return Start(directory, std::move(notify));
+    }
     virtual void Stop() = 0;
 };
 
@@ -39,10 +43,12 @@ class RdcwFileWatcher final : public FileWatcher {
 public:
     ~RdcwFileWatcher() override;
     bool Start(const std::filesystem::path& file, FileChangeNotify notify) override;
+    bool StartDirectory(const std::filesystem::path& directory, FileChangeNotify notify) override;
     void Stop() override;
 
 private:
 #ifdef _WIN32
+    bool start(const std::filesystem::path& path, FileChangeNotify notify, bool watch_directory);
     void run();
     bool is_target_file(const wchar_t* name, std::size_t length) const;
 

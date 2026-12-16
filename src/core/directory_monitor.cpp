@@ -61,9 +61,9 @@ void DirectoryMonitor::run() {
             }
             wake_condition_.notify_one();
         };
-        if (!watcher->Start(source_.directory, notify)) {
+        if (!watcher->StartDirectory(source_.directory, notify)) {
             watcher = make_file_watcher(false);
-            if (!watcher->Start(source_.directory, notify))
+            if (!watcher->StartDirectory(source_.directory, notify))
                 throw std::runtime_error("Unable to start directory file watcher");
         }
 
@@ -89,8 +89,8 @@ void DirectoryMonitor::run() {
             for (auto current = tracked.begin(); current != tracked.end();) {
                 if (present.find(current->first) == present.end()) {
                     std::string error;
-                    if (storage.replace_source_file(current->first.string(), {}, &error), !error.empty())
-                        throw std::runtime_error(error);
+                    storage.replace_source_file(current->first.string(), {}, &error);
+                    if (!error.empty()) throw std::runtime_error(error);
                     current = tracked.erase(current);
                     ++removed;
                 } else {
