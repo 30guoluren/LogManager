@@ -21,6 +21,26 @@ TEST(StorageTest, Fts5Available) {
     EXPECT_EQ(rc, SQLITE_OK) << "FTS5 unavailable: " << detail;
 }
 
+TEST(StorageTest, GroupsLevelCountsByMinuteInTimeOrder) {
+    logmanager::LogStorage storage(":memory:"); ASSERT_TRUE(storage.init().empty());
+    std::vector<logmanager::LogRecord> rows{
+        {"2026-12-16 10:02:20", logmanager::Level::error, "M", "e", {}, "x"},
+        {"2026-12-16 10:01:10", logmanager::Level::info, "M", "i", {}, "x"},
+        {"2026-12-16 10:02:05", logmanager::Level::fatal, "M", "f", {}, "x"},
+        {"2026-12-16 10:02:21", logmanager::Level::error, "M", "e2", {}, "x"}};
+    std::string error; ASSERT_EQ(storage.import_records(rows, &error), 4U) << error;
+    const auto all = storage.level_counts_by_minute({}, {}, &error);
+    ASSERT_EQ(all.size(), 2U) << error;
+    EXPECT_EQ(std::get<0>(all[0]), "2026-12-16 10:01");
+    EXPECT_EQ(std::get<1>(all[0])[static_cast<std::size_t>(logmanager::Level::info)], 1U);
+    EXPECT_EQ(std::get<1>(all[0])[static_cast<std::size_t>(logmanager::Level::error)], 0U);
+    EXPECT_EQ(std::get<0>(all[1]), "2026-12-16 10:02");
+    EXPECT_EQ(std::get<1>(all[1])[static_cast<std::size_t>(logmanager::Level::error)], 2U);
+    const auto window = storage.level_counts_by_minute("2026-12-16 10:02", "2026-12-16 10:02\xff", &error);
+    ASSERT_EQ(window.size(), 1U) << error;
+    EXPECT_EQ(std::get<1>(window[0])[static_cast<std::size_t>(logmanager::Level::fatal)], 1U);
+}
+
 namespace {
 std::string test_db_path() {
     return ":memory:";
