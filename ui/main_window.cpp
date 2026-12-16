@@ -93,15 +93,6 @@ MainWindow::MainWindow(QWidget* parent)
     stop_button_->setVisible(false);
     toolbar->addWidget(stop_button_);
     connect(stop_button_, &QToolButton::clicked, this, &MainWindow::stopMonitoring);
-    directory_button_ = new QToolButton(toolbar);
-    directory_button_->setText(QStringLiteral("监控目录..."));
-    toolbar->addWidget(directory_button_);
-    connect(directory_button_, &QToolButton::clicked, this, &MainWindow::monitorDirectory);
-    stop_button_ = new QToolButton(toolbar);
-    stop_button_->setText(QStringLiteral("停止监控"));
-    stop_button_->setVisible(false);
-    toolbar->addWidget(stop_button_);
-    connect(stop_button_, &QToolButton::clicked, this, &MainWindow::stopMonitoring);
     auto* archive_button = new QToolButton(toolbar);
     archive_button->setText(QStringLiteral("归档清理"));
     toolbar->addWidget(archive_button);
