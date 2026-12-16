@@ -12,6 +12,12 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QApplication>
+#include <QSystemTrayIcon>
+#include <QMenu>
+#include <QPainter>
+#include <QTimer>
+#include <QDateTime>
+#include <QCloseEvent>
 #include <QTimer>
 #include <QMenu>
 #include <QItemSelectionModel>
@@ -63,6 +69,31 @@ const char* level_label(logmanager::Level level) {
     }
     return "INFO";
 }
+
+class TrendChart final : public QWidget {
+public:
+    explicit TrendChart(std::vector<std::tuple<std::string, std::array<std::size_t, 6>>> data, QWidget* parent = nullptr)
+        : QWidget(parent), data_(std::move(data)) { setMinimumSize(700, 380); }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this); painter.fillRect(rect(), palette().base());
+        if (data_.empty()) { painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("暂无数据")); return; }
+        static const std::array<QColor,6> colors{QColor("#7f8c8d"),QColor("#3498db"),QColor("#2ecc71"),QColor("#f1c40f"),QColor("#e67e22"),QColor("#e74c3c")};
+        static const std::array<const char*,6> names{"TRACE","DEBUG","INFO","WARN","ERROR","FATAL"};
+        const int left=55, top=52, bottom=height()-38, right=width()-15;
+        const auto chart_h=bottom-top, chart_w=right-left;
+        std::size_t max_total=1; for (const auto& item:data_) { std::size_t sum=0; for(auto c:std::get<1>(item)) sum+=c; max_total=std::max(max_total,sum); }
+        for (std::size_t i=0;i<6;++i) { const int x=left+static_cast<int>(i)*110; painter.fillRect(x,12,12,12,colors[i]); painter.drawText(x+17,23,names[i]); }
+        painter.drawLine(left,top,left,bottom); painter.drawLine(left,bottom,right,bottom);
+        const double slot=static_cast<double>(chart_w)/data_.size();
+        for (std::size_t i=0;i<data_.size();++i) {
+            int y=bottom; const auto& counts=std::get<1>(data_[i]);
+            for(std::size_t level=0;level<6;++level) { const int h=static_cast<int>(static_cast<double>(counts[level])*chart_h/max_total); y-=h; painter.fillRect(left+static_cast<int>(i*slot)+1,y,std::max(1,static_cast<int>(slot)-2),h,colors[level]); }
+            if (data_.size()<12 || i%std::max<std::size_t>(1,data_.size()/10)==0) painter.drawText(left+static_cast<int>(i*slot),bottom+18,QString::fromStdString(std::get<0>(data_[i]).substr(11)));
+        }
+    }
+private: std::vector<std::tuple<std::string,std::array<std::size_t,6>>> data_;
+};
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -107,6 +138,8 @@ MainWindow::MainWindow(QWidget* parent)
     trace_button_->setEnabled(false);
     toolbar->addWidget(trace_button_);
     connect(trace_button_, &QToolButton::clicked, this, &MainWindow::showTrace);
+    auto* trend_button = new QToolButton(toolbar); trend_button->setText(QStringLiteral("趋势")); toolbar->addWidget(trend_button);
+    connect(trend_button, &QToolButton::clicked, this, &MainWindow::showTrend);
     auto* archive_button = new QToolButton(toolbar);
     archive_button->setText(QStringLiteral("归档清理"));
     toolbar->addWidget(archive_button);
@@ -196,11 +229,70 @@ MainWindow::MainWindow(QWidget* parent)
     table_->horizontalHeader()->setStretchLastSection(true);
     setCentralWidget(table_);
     statusBar()->addPermanentWidget(statistics_, 1);
+    tray_ = new QSystemTrayIcon(this);
+    tray_->setIcon(QIcon::fromTheme(QStringLiteral("utilities-system-monitor")));
+    auto* tray_menu = new QMenu(this);
+    tray_menu->addAction(QStringLiteral("打开主窗口"), this, &QWidget::showNormal);
+    auto* threshold_menu = tray_menu->addMenu(QStringLiteral("告警阈值"));
+    for (const auto threshold : {10,50,100}) threshold_menu->addAction(QString::number(threshold), this, [this, threshold] { alert_threshold_=static_cast<std::size_t>(threshold); });
+    tray_menu->addSeparator(); tray_menu->addAction(QStringLiteral("退出"), qApp, &QCoreApplication::quit);
+    tray_->setContextMenu(tray_menu);
+    if (tray_->icon().isNull()) { QPixmap pixmap(16,16); pixmap.fill(QColor("#e74c3c")); tray_->setIcon(QIcon(pixmap)); }
+    tray_->show();
+    alert_timer_ = new QTimer(this); alert_timer_->setInterval(30000); connect(alert_timer_, &QTimer::timeout, this, &MainWindow::checkAlerts); alert_timer_->start();
     statusBar()->showMessage(QStringLiteral("就绪"));
     updateStatistics({});
 }
 
 MainWindow::~MainWindow() { if (monitor_) monitor_->stop(); if (directory_monitor_) directory_monitor_->stop(); }
+
+void MainWindow::showTrend() {
+    std::string db_path;
+    if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
+        if (!opened_paths_.empty()) db_path = QStringLiteral("index_cache/%1.db").arg(QFileInfo(QString::fromLocal8Bit(opened_paths_.front().c_str())).completeBaseName()).toStdString();
+        else if (!directory_source_.directory.empty()) {
+            auto normalized = QString::fromStdString(directory_source_.directory.string());
+            const auto digest = QCryptographicHash::hash(normalized.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+            db_path = QStringLiteral("index_cache/dirs/%1.db").arg(QString::fromLatin1(digest)).toStdString();
+        }
+    }
+    if (db_path.empty()) { statusBar()->showMessage(QStringLiteral("请先打开已索引的日志")); return; }
+    QDialog dialog(this); dialog.setWindowTitle(QStringLiteral("日志趋势")); dialog.resize(900,500);
+    auto* layout=new QVBoxLayout(&dialog); auto* window=new QComboBox(&dialog);
+    for (int n : {1,5,15,60}) window->addItem(QStringLiteral("最近 %1 分钟").arg(n),n);
+    auto* chart=new QWidget(&dialog); layout->addWidget(window); layout->addWidget(chart);
+    auto* chart_layout=new QVBoxLayout(chart); chart_layout->setContentsMargins(0,0,0,0);
+    auto reload=[db_path,window,chart_layout,&dialog] {
+        const auto minutes=window->currentData().toInt();
+        const auto end=QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm").toStdString();
+        const auto start=QDateTime::currentDateTime().addSecs(-minutes*60).toString("yyyy-MM-dd HH:mm").toStdString();
+        logmanager::LogStorage storage(db_path); std::string error;
+        if (!storage.init().empty()) return;
+        auto data=storage.level_counts_by_minute(start,end,&error); if(!error.empty()) return;
+        auto* old=chart_layout->takeAt(0); if(old) { delete old->widget(); delete old; }
+        chart_layout->addWidget(new TrendChart(std::move(data),&dialog));
+    };
+    connect(window,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[reload](int){reload();}); reload(); dialog.exec();
+}
+
+void MainWindow::checkAlerts() {
+    QString db_path;
+    if (!opened_paths_.empty()) db_path=QStringLiteral("index_cache/%1.db").arg(QFileInfo(QString::fromLocal8Bit(opened_paths_.front().c_str())).completeBaseName());
+    else if (!directory_source_.directory.empty()) {
+        auto normalized = QString::fromStdString(directory_source_.directory.string());
+        const auto digest = QCryptographicHash::hash(normalized.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+        db_path = QStringLiteral("index_cache/dirs/%1.db").arg(QString::fromLatin1(digest));
+    }
+    if (db_path.isEmpty()) return;
+    logmanager::LogStorage storage(QFile::encodeName(db_path).toStdString()); if (!storage.init().empty()) return;
+    const auto now=QDateTime::currentDateTime(); const auto start=now.addSecs(-60).toString("yyyy-MM-dd HH:mm:ss").toStdString();
+    std::string error; const auto counts=storage.level_counts_by_minute(start,now.toString("yyyy-MM-dd HH:mm:ss").toStdString(),&error); if(!error.empty()) return;
+    std::size_t severe=0; for(const auto& item:counts) severe+=std::get<1>(item)[static_cast<std::size_t>(logmanager::Level::error)]+std::get<1>(item)[static_cast<std::size_t>(logmanager::Level::fatal)];
+    const auto steady=std::chrono::steady_clock::now(); if(severe<alert_threshold_ || (last_alert_.time_since_epoch().count()!=0 && steady-last_alert_<std::chrono::minutes(5))) return;
+    last_alert_=steady;
+    if(QSystemTrayIcon::isSystemTrayAvailable() && tray_->isVisible()) tray_->showMessage(QStringLiteral("LogManager 告警"),QStringLiteral("最近 1 分钟 ERROR+FATAL: %1").arg(severe),QSystemTrayIcon::Warning,10000);
+    else qWarning("LogManager alert: recent ERROR+FATAL count %llu",static_cast<unsigned long long>(severe));
+}
 
 bool MainWindow::runTraceSmoke() {
     auto sql = std::make_shared<logmanager::SqlLogSource>();

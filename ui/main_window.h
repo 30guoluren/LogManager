@@ -9,6 +9,7 @@
 
 #include <QMainWindow>
 #include <array>
+#include <chrono>
 
 #include <vector>
 #include <optional>
@@ -22,6 +23,8 @@ class QTableView;
 class QTimer;
 class QToolButton;
 class QCheckBox;
+class QSystemTrayIcon;
+class QTimer;
 class QToolButton;
 
 class MainWindow final : public QMainWindow {
@@ -39,6 +42,8 @@ private slots:
     void applyFilters();
     void archiveCleanup();
     void showTrace();
+    void showTrend();
+    void checkAlerts();
 
 private:
     void updateModuleOptions();
@@ -61,6 +66,10 @@ private:
     QToolButton* stop_button_;
     QToolButton* trace_button_;
     std::string selected_trace_id_;
+    QSystemTrayIcon* tray_ = nullptr;
+    QTimer* alert_timer_ = nullptr;
+    std::size_t alert_threshold_ = 10;
+    std::chrono::steady_clock::time_point last_alert_{};
     std::vector<logmanager::LogRecord> records_;
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;
