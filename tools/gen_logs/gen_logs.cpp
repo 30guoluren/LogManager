@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <random>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -12,7 +13,7 @@
 
 namespace {
 
-std::string make_line(std::size_t index) {
+std::string make_line(std::size_t index, bool trace = false) {
     constexpr std::array<std::string_view, 6> levels{
         "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
     constexpr std::array<std::string_view, 5> modules{
@@ -32,6 +33,13 @@ std::string make_line(std::size_t index) {
     line += modules[index % modules.size()];
     line += "] Generated log record ";
     line += std::to_string(index);
+    if (trace) {
+        static std::mt19937 random{std::random_device{}()};
+        const auto id = random() % 100;
+        constexpr char hex[] = "0123456789abcdef";
+        line += " trace_id=";
+        for (int shift = 28; shift >= 0; shift -= 4) line += hex[(id >> shift) & 15];
+    }
     line += '\n';
     return line;
 }
@@ -45,13 +53,14 @@ bool parse_size(std::string_view text, std::size_t& value) {
 
 int main(int argc, char* argv[]) {
     const bool byte_target = argc == 3 && std::string_view(argv[1]) == "--bytes";
-    if ((!byte_target && argc != 2) || (byte_target && argc != 3)) {
-        std::cerr << "Usage: gen_logs <line_count> | gen_logs --bytes <minimum_file_size>\n";
+    const bool trace_target = (argc == 2 || argc == 3) && std::string_view(argv[1]) == "--trace";
+    if ((!byte_target && !trace_target && argc != 2) || (byte_target && argc != 3)) {
+        std::cerr << "Usage: gen_logs <line_count> | gen_logs --bytes <minimum_file_size> | gen_logs --trace [line_count]\n";
         return 1;
     }
 
     std::size_t target = 0;
-    const auto argument = byte_target ? std::string_view(argv[2]) : std::string_view(argv[1]);
+    const auto argument = byte_target ? std::string_view(argv[2]) : (trace_target ? (argc == 3 ? std::string_view(argv[2]) : std::string_view("100")) : std::string_view(argv[1]));
     if (!parse_size(argument, target)) {
         std::cerr << "Invalid size or line count: " << argument << '\n';
         return 1;
@@ -67,7 +76,7 @@ int main(int argc, char* argv[]) {
     std::size_t line_count = 0;
     std::size_t byte_count = 0;
     while (byte_target ? byte_count < target : line_count < target) {
-        auto line = make_line(line_count);
+        auto line = make_line(line_count, trace_target);
         byte_count += line.size();
         ++line_count;
         buffer += line;

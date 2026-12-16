@@ -1,4 +1,5 @@
 #include "storage/log_storage.h"
+#include "core/trace_extractor.h"
 #include <sqlite3.h>
 
 #include <algorithm>
@@ -36,17 +37,18 @@ struct QueryParts { std::string where; std::vector<SqlValue> binds; };
 // FTS5 同步 trigger 的建表 SQL 常量：init() 用它建 trigger，import_records 在导入前
 // 逐个 DROP、导入成功 rebuild FTS 后原样重建（见 log_storage.h 的取舍说明）。
 constexpr char kLogsAiTriggerSql[] =
-    "CREATE TRIGGER IF NOT EXISTS logs_ai AFTER INSERT ON logs BEGIN INSERT INTO logs_fts(rowid,message) VALUES(new.id,new.message); END;";
+    "CREATE TRIGGER IF NOT EXISTS logs_ai AFTER INSERT ON logs BEGIN INSERT INTO logs_fts(rowid,message,trace_id) VALUES(new.id,new.message,new.trace_id); END;";
 constexpr char kLogsAdTriggerSql[] =
-    "CREATE TRIGGER IF NOT EXISTS logs_ad AFTER DELETE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message) VALUES('delete',old.id,old.message); END;";
+    "CREATE TRIGGER IF NOT EXISTS logs_ad AFTER DELETE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message,trace_id) VALUES('delete',old.id,old.message,old.trace_id); END;";
 constexpr char kLogsAuTriggerSql[] =
-    "CREATE TRIGGER IF NOT EXISTS logs_au AFTER UPDATE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message) VALUES('delete',old.id,old.message); INSERT INTO logs_fts(rowid,message) VALUES(new.id,new.message); END;";
+    "CREATE TRIGGER IF NOT EXISTS logs_au AFTER UPDATE ON logs BEGIN INSERT INTO logs_fts(logs_fts,rowid,message,trace_id) VALUES('delete',old.id,old.message,old.trace_id); INSERT INTO logs_fts(rowid,message,trace_id) VALUES(new.id,new.message,new.trace_id); END;";
 
 // 导入时挂起、成功后重建的次级 B-tree 索引（1M 行实测：逐行维护 3 个索引比挂起后
 // 一次性重建慢一个数量级，故 import_records 先 DROP、导入后 CREATE）。
 constexpr char kIdxLogsTimestampSql[] = "CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON logs(timestamp);";
 constexpr char kIdxLogsLevelSql[] = "CREATE INDEX IF NOT EXISTS idx_logs_level ON logs(level);";
 constexpr char kIdxLogsModuleSql[] = "CREATE INDEX IF NOT EXISTS idx_logs_module ON logs(module);";
+constexpr char kIdxTraceSql[] = "CREATE INDEX IF NOT EXISTS idx_trace ON logs(trace_id);";
 
 std::string fts_trigger_sqls() {
     return std::string(kLogsAiTriggerSql) + kLogsAdTriggerSql + kLogsAuTriggerSql;
@@ -90,7 +92,7 @@ bool run_records(const SqliteDb& db, const std::string& sql, const std::vector<S
     std::vector<std::vector<SqlValue>> rows;
     error = db.query(sql, bindings, rows);
     if (!error.empty()) return false;
-    for (const auto& row : rows) records.push_back({as_text(row[0]), as_level(row[1]), as_text(row[2]), as_text(row[3]), {}, as_text(row[4])});
+    for (const auto& row : rows) records.push_back({as_text(row[0]), as_level(row[1]), as_text(row[2]), as_text(row[3]), {}, as_text(row[4]), as_text(row[5])});
     return true;
 }
 
@@ -101,11 +103,22 @@ LogStorage::LogStorage(const std::string& path) : db_(std::make_unique<SqliteDb>
 std::string LogStorage::init() {
     if (!db_->is_open()) return db_->error();
     const std::string trigger_sql = fts_trigger_sqls();
-    return db_->exec(
+    auto error = db_->exec(
         "CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, level INTEGER NOT NULL, module TEXT NOT NULL, message TEXT NOT NULL, source_file TEXT NOT NULL DEFAULT '');"
-        + import_index_sqls() +
-        "CREATE VIRTUAL TABLE IF NOT EXISTS logs_fts USING fts5(message, content='logs', content_rowid='id');"
-        + trigger_sql);
+        );
+    if (!error.empty()) return error;
+    std::vector<std::vector<SqlValue>> columns;
+    error = db_->query("PRAGMA table_info(logs)", {}, columns);
+    if (!error.empty()) return error;
+    bool has_trace = false;
+    for (const auto& column : columns) if (as_text(column[1]) == "trace_id") has_trace = true;
+    if (!has_trace && !(error = db_->exec("ALTER TABLE logs ADD COLUMN trace_id TEXT NOT NULL DEFAULT '';")).empty()) return error;
+    error = db_->exec(import_index_sqls() + kIdxTraceSql +
+        "DROP TRIGGER IF EXISTS logs_ai; DROP TRIGGER IF EXISTS logs_ad; DROP TRIGGER IF EXISTS logs_au;"
+        "DROP TABLE IF EXISTS logs_fts;"
+        "CREATE VIRTUAL TABLE logs_fts USING fts5(message, trace_id, content='logs', content_rowid='id');" + trigger_sql);
+    if (error.empty()) error = db_->exec("INSERT INTO logs_fts(logs_fts) VALUES('rebuild');");
+    return error;
 }
 
 std::size_t LogStorage::import_records(const std::vector<LogRecord>& records,
@@ -143,10 +156,10 @@ std::size_t LogStorage::import_records(const std::vector<LogRecord>& records,
         message = db_->exec("BEGIN;");
         if (!message.empty()) break;
         SqliteDb::Statement statement;
-        message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file) VALUES(?,?,?,?,?)", statement);
+        message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file,trace_id) VALUES(?,?,?,?,?,?)", statement);
         for (std::size_t i = 0; message.empty() && i < count; ++i) {
             const auto& record = records[offset + i];
-            const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module, record.message, record.source_file};
+            const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module, record.message, record.source_file, record.trace_id.empty() ? extract_trace_id(record.message) : record.trace_id};
             for (std::size_t v = 0; v < values.size(); ++v) {
                 message = statement.bind(static_cast<int>(v + 1), values[v]);
                 if (!message.empty()) break;
@@ -186,9 +199,9 @@ std::size_t LogStorage::append_batch(const std::vector<LogRecord>& records, std:
     if (records.empty()) { if (error) error->clear(); return 0; }
     std::string message = db_->exec("BEGIN;");
     SqliteDb::Statement statement;
-    if (message.empty()) message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file) VALUES(?,?,?,?,?)", statement);
+    if (message.empty()) message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file,trace_id) VALUES(?,?,?,?,?,?)", statement);
     for (const auto& record : records) {
-        const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module, record.message, record.source_file};
+        const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module, record.message, record.source_file, record.trace_id.empty() ? extract_trace_id(record.message) : record.trace_id};
         for (std::size_t i = 0; message.empty() && i < values.size(); ++i) message = statement.bind(static_cast<int>(i + 1), values[i]);
         if (message.empty() && statement.step() != SQLITE_DONE) message = db_->error();
         if (message.empty()) message = statement.reset();
@@ -210,11 +223,11 @@ std::size_t LogStorage::replace_source_file(const std::string& source_file,
     if (message.empty() && delete_statement.step() != SQLITE_DONE) message = db_->error();
 
     SqliteDb::Statement insert_statement;
-    if (message.empty()) message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file) VALUES(?,?,?,?,?)", insert_statement);
+    if (message.empty()) message = db_->prepare("INSERT INTO logs(timestamp,level,module,message,source_file,trace_id) VALUES(?,?,?,?,?,?)", insert_statement);
     std::size_t inserted = 0;
     for (const auto& record : records) {
         const std::vector<SqlValue> values{record.timestamp, level_value(record.level), record.module,
-                                           record.message, record.source_file};
+                                           record.message, record.source_file, record.trace_id.empty() ? extract_trace_id(record.message) : record.trace_id};
         for (std::size_t i = 0; message.empty() && i < values.size(); ++i)
             message = insert_statement.bind(static_cast<int>(i + 1), values[i]);
         if (message.empty() && insert_statement.step() != SQLITE_DONE) message = db_->error();
@@ -281,6 +294,35 @@ std::vector<LogRecord> LogStorage::query_page(std::size_t offset, std::size_t li
     }
     if (error) *error = message;
     return records;
+}
+
+std::vector<LogRecord> LogStorage::query_by_trace(const std::string& trace, std::size_t offset,
+                                                  std::size_t limit, std::string* error) const {
+    std::vector<std::vector<SqlValue>> rows;
+    auto message = db_->query("SELECT timestamp,level,module,message,source_file,trace_id FROM logs WHERE trace_id=? ORDER BY timestamp,id LIMIT ? OFFSET ?",
+        {trace, static_cast<std::int64_t>(limit), static_cast<std::int64_t>(offset)}, rows);
+    std::vector<LogRecord> records;
+    for (const auto& row : rows) records.push_back({as_text(row[0]), as_level(row[1]), as_text(row[2]), as_text(row[3]), {}, as_text(row[4]), as_text(row[5])});
+    if (error) *error = message;
+    return records;
+}
+
+std::size_t LogStorage::trace_count(const std::string& trace, std::string* error) const {
+    std::vector<std::vector<SqlValue>> rows;
+    const auto message = db_->query("SELECT COUNT(*) FROM logs WHERE trace_id=?", {trace}, rows);
+    if (error) *error = message;
+    return message.empty() && !rows.empty() ? static_cast<std::size_t>(std::get<std::int64_t>(rows[0][0])) : 0;
+}
+
+std::size_t LogStorage::distinct_trace_count(const std::string& start, const std::string& end, std::string* error) const {
+    std::string sql = "SELECT COUNT(DISTINCT trace_id) FROM logs WHERE trace_id<>''";
+    std::vector<SqlValue> binds;
+    if (!start.empty()) { sql += " AND timestamp>=?"; binds.emplace_back(start); }
+    if (!end.empty()) { sql += " AND timestamp<=?"; binds.emplace_back(end); }
+    std::vector<std::vector<SqlValue>> rows;
+    const auto message = db_->query(sql, binds, rows);
+    if (error) *error = message;
+    return message.empty() && !rows.empty() ? static_cast<std::size_t>(std::get<std::int64_t>(rows[0][0])) : 0;
 }
 
 }  // namespace logmanager
