@@ -321,3 +321,16 @@ SQLite 索引 + 归档（FTS5）
 ## 开发原则
 
 第一版优先完成"打开日志、解析日志、显示日志、搜索日志"这条主流程，再逐步增加实时监控、SQLite 和性能优化功能，避免项目一开始范围过大。
+
+## v2.0 阶段②：trace_id 关联（第 1 小步基线）
+
+trace 数据通路已贯通：`LogRecord.trace_id` + `extract_trace_ids()`（消息标记 `trace_id=` / `traceid:` / `trace_id:`，冒号后允许空白；正则捕获组映射 trace_id 优先），在文件导入、单文件监控、目录监控三个解析入口统一执行。`logs` 表新增 `trace_id` 列 + `idx_trace`，`init()` 幂等迁移旧库（ALTER TABLE + FTS 重建含 trace_id 列）。查询 API：`query_by_trace` / `trace_count` / `distinct_trace_count`（可选时间窗口）。`gen_logs --trace [count]` 生成 100 个随机 trace 分布的日志。
+
+性能基线（`--trace-bench`，MinGW 13.1 Release，本机 2026-12-16）：
+
+| 数据量 | 导入（含 FTS rebuild） | 单 trace 查询（limit 10） | 去重 trace 数 |
+|---|---:|---:|---:|
+| 10 万行 | 1,088 ms | 3 ms | 100 |
+| 100 万行 | 11,141 ms | 31 ms | 100 |
+
+单 trace 关联查询目标 <1s，实测 31 ms 达标；1M 导入 11.1s 略高于 v1.0 的 6.3s（trace_id 列 + FTS 重建多列的开销），可接受，后续可用导入期挂起 trace 索引优化。

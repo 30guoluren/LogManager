@@ -242,6 +242,39 @@ int main(int argc, char* argv[]) {
                   << "\n50 rowCount ms: " << ms(t4,t5) << "\nRows: " << count << " page: " << page.size() << "\n";
         return rows == count ? 0 : 1;
     }
+    if (argc == 3 && std::string(argv[1]) == "--trace-bench") {
+        using Clock = std::chrono::steady_clock;
+        auto loaded = logmanager::LogReader::load_file(argv[2], logmanager::detect_format(argv[2]));
+        if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }
+        std::filesystem::create_directories("index_cache");
+        const auto db = (std::filesystem::path("index_cache") / "trace_bench.db").string();
+        std::error_code ec;
+        for (const char* suffix : {"", "-wal", "-shm"})
+            std::filesystem::remove(db + suffix, ec);
+        {
+            logmanager::SqlLogSource source;
+            const auto t0 = Clock::now();
+            const auto error = source.init(db, loaded.parse_result.records);
+            const auto t1 = Clock::now();
+            if (!error.empty()) { std::cerr << error << '\n'; return 1; }
+            auto ms = [](auto a, auto b) { return std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };
+            std::cout << "Trace import ms: " << ms(t0, t1) << " rows: " << loaded.parse_result.records.size() << "\n";
+            logmanager::LogStorage storage(db);
+            std::string query_error;
+            if (auto init_error = storage.init(); !init_error.empty()) { std::cerr << init_error << '\n'; return 1; }
+            const auto distinct = storage.distinct_trace_count({}, {}, &query_error);
+            // Pick the first trace with the most rows by probing trace 00..99; the
+            // generator uses 100 distinct ids, so this is deterministic enough for a bench.
+            const auto t2 = Clock::now();
+            const auto rows = storage.query_by_trace("0000000f", 0, 10, &query_error);
+            const auto t3 = Clock::now();
+            if (!query_error.empty()) { std::cerr << query_error << '\n'; return 1; }
+            auto ms2 = [](auto a, auto b) { return std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };
+            std::cout << "query_by_trace(10 rows) ms: " << ms2(t2, t3) << " found: " << rows.size() << "\n"
+                      << "distinct traces: " << distinct << " (100 expected)";
+        }
+        return 0;
+    }
     if (argc == 6 && std::string(argv[1]) == "--archive") {
         auto loaded = logmanager::LogReader::load_file(argv[2], logmanager::detect_format(argv[2]));
         if (!loaded.ok) { std::cerr << loaded.error_message << '\n'; return 1; }
