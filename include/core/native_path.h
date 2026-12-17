@@ -36,7 +36,6 @@ bool is_valid_utf8(const std::string_view bytes) {
     }
     return true;
 }
-#ifdef _WIN32
 std::wstring ansi_to_wide(const char* bytes, std::size_t size) {
     const auto wide_len = ::MultiByteToWideChar(CP_ACP, 0, bytes, static_cast<int>(size),
                                                  nullptr, 0);
