@@ -92,7 +92,7 @@ double DirectoryMonitor::percentile_capture_latency_ms(double percentile) const 
 
 bool DirectoryMonitor::start(const MonitorSource& source, const std::string& db_path,
                              ParseFormat format, std::optional<RegexFormat> regex,
-                             bool use_rdcw) {
+                             bool use_rdcw, bool from_beginning) {
     stop();
     std::error_code error;
     if (!std::filesystem::is_directory(source.directory, error) || error) return false;
@@ -101,7 +101,9 @@ bool DirectoryMonitor::start(const MonitorSource& source, const std::string& db_
     format_ = format;
     regex_ = std::move(regex);
     use_rdcw_ = use_rdcw;
+    from_beginning_ = from_beginning;
     parse_error_count_ = 0;
+    emitted_parse_error_count_ = 0;
     { std::lock_guard<std::mutex> lock(latency_mutex_); capture_latency_us_.clear(); }
     stopping_ = false;
     {
@@ -123,7 +125,12 @@ void DirectoryMonitor::run() {
         auto snapshot_path = std::filesystem::path(db_path_);
         snapshot_path.replace_extension(".meta");
         const auto snapshot_file = to_native_bytes(snapshot_path);
-        auto snapshot = load_snapshot(snapshot_file);
+        // A from_beginning run intentionally bypasses the saved snapshot so the
+        // existing files are re-read from zero; storage.replace_source_file
+        // clears their old rows first, so a re-scan never duplicates rows. The
+        // freshly consumed offsets are still saved below, so later normal
+        // restarts resume as usual.
+        auto snapshot = from_beginning_ ? std::map<std::string, Snapshot>{} : load_snapshot(snapshot_file);
         LogStorage storage(db_path_);
         const auto init_error = storage.init();
         if (!init_error.empty()) throw std::runtime_error(init_error);
@@ -219,7 +226,14 @@ void DirectoryMonitor::run() {
                 auto parsed = regex_ ? LogParser::parse_stream(stream, *regex_)
                                      : LogParser::parse_stream(stream, format_);
                 extract_trace_ids(parsed.records, regex_);
-                parse_error_count_ += parsed.error_count;
+                const auto total_parse_errors = parse_error_count_.load() + parsed.error_count;
+                parse_error_count_ = total_parse_errors;
+                if (total_parse_errors != emitted_parse_error_count_) {
+                    emitted_parse_error_count_ = total_parse_errors;
+                    QMetaObject::invokeMethod(this, [this, total_parse_errors] {
+                        emit parseErrorCount(total_parse_errors);
+                    }, Qt::QueuedConnection);
+                }
                 for (auto& record : parsed.records) record.source_file = to_native_bytes(path);
                 {
                     std::lock_guard<std::mutex> lock(latency_mutex_);

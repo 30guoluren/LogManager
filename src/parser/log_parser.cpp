@@ -169,6 +169,47 @@ std::optional<std::vector<std::string>> parse_csv_row(const std::string& line) {
     return fields;
 }
 
+// GIN access-log line: [GIN] 2026-12-17 - 14:52:20 | 200 |  8.88ms |  127.0.0.1 | POST "/api/embed"
+// The GIN timestamp is "YYYY-MM-DD - HH:MM:SS" (a literal " - " between date and
+// time, 21 characters wide); some configurations use '/' date separators. The
+// status class maps to a level (2xx/3xx INFO, 4xx WARN, 5xx ERROR); status,
+// duration, client and request are kept in the message so nothing is lost.
+std::optional<LogRecord> parse_gin_line(const std::string& line) {
+    static constexpr char kPrefix[] = "[GIN] ";
+    if (line.rfind(kPrefix, 0) != 0) return std::nullopt;
+    const auto pos = sizeof(kPrefix) - 1;
+    if (pos + 21 > line.size()) return std::nullopt;
+    const auto two = [&line](std::size_t at) {
+        return line[at] >= '0' && line[at] <= '9' && line[at + 1] >= '0' && line[at + 1] <= '9';
+    };
+    const auto number = [&line](std::size_t at) {
+        return (line[at] - '0') * 10 + (line[at + 1] - '0');
+    };
+    const auto sep = [&line](std::size_t at) { return line[at] == '-' || line[at] == '/'; };
+    if (!two(pos) || !sep(pos + 4) || !two(pos + 5) || !sep(pos + 7) || !two(pos + 8) ||
+        line[pos + 10] != ' ' || line[pos + 11] != '-' || line[pos + 12] != ' ' ||
+        !two(pos + 13) || line[pos + 15] != ':' || !two(pos + 16) || line[pos + 18] != ':' ||
+        !two(pos + 19) ||
+        number(pos + 5) < 1 || number(pos + 5) > 12 || number(pos + 8) < 1 || number(pos + 8) > 31 ||
+        number(pos + 13) > 23 || number(pos + 16) > 59 || number(pos + 19) > 59)
+        return std::nullopt;
+    std::string timestamp = line.substr(pos, 10);
+    timestamp[4] = '-';
+    timestamp[7] = '-';
+    timestamp += ' ';
+    timestamp += line.substr(pos + 13, 8);
+    const auto pipe = line.find('|', pos + 21);
+    if (pipe == std::string::npos || pipe + 5 > line.size() || line[pipe + 1] != ' ' ||
+        line[pipe + 2] < '1' || line[pipe + 2] > '5' ||
+        line[pipe + 3] < '0' || line[pipe + 3] > '9' ||
+        line[pipe + 4] < '0' || line[pipe + 4] > '9' ||
+        line[pipe + 5] != ' ')
+        return std::nullopt;
+    const int status = (line[pipe + 2] - '0') * 100 + (line[pipe + 3] - '0') * 10 + (line[pipe + 4] - '0');
+    const Level level = status >= 500 ? Level::error : status >= 400 ? Level::warn : Level::info;
+    return LogRecord{timestamp, level, "GIN", line.substr(pipe + 2), line};
+}
+
 std::optional<LogRecord> make_record(const std::string& timestamp, const std::string& level_text,
                                      const std::string& module, const std::string& message,
                                      const std::string& raw) {
@@ -269,6 +310,7 @@ std::optional<LogRecord> LogParser::parse_line(const std::string& line, ParseFor
         return make_record((*fields)[0], (*fields)[1], (*fields)[2], (*fields)[3], line);
     }
 
+    if (const auto gin = parse_gin_line(line)) return gin;
     if (!valid_timestamp(line) || line.size() < 25 || line[19] != ' ' || line[20] != '[') return std::nullopt;
     const auto level_end = line.find(']', 21);
     if (level_end == std::string::npos || level_end + 2 >= line.size() ||

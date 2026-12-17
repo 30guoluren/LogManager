@@ -76,6 +76,8 @@ private:
     std::vector<logmanager::LogRecord> records_;
     std::vector<std::string> opened_paths_;
     std::size_t parse_error_count_ = 0;
+    std::size_t directory_parse_errors_ = 0;
+    bool directory_mode_ = false;
     std::optional<logmanager::RegexFormat> regex_format_;
     std::shared_ptr<logmanager::LogDataSource> data_source_;
     std::size_t total_records_ = 0;

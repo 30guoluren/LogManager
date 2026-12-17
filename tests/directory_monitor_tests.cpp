@@ -1,4 +1,5 @@
 #include "core/directory_monitor.h"
+#include "core/native_path.h"
 #include "storage/log_storage.h"
 
 #include <gtest/gtest.h>
@@ -221,6 +222,38 @@ TEST_F(DirectoryMonitorTest, RestartReadsAppendedBytesFromSnapshotOffset) {
     start();
     EXPECT_TRUE(wait_for_count(2U));
 }
+
+TEST_F(DirectoryMonitorTest, FromBeginningRescanReplacesRowsWithoutDuplicates) {
+    write("a.log", "2026-12-16 10:00:00 [INFO] [A] one\n2026-12-16 10:00:01 [INFO] [A] two\n");
+    start(); ASSERT_TRUE(wait_for_count(2U)); monitor_.stop();
+    // Drop the imported rows so only a real re-read from offset 0 can bring
+    // the count back to 2: if the from_beginning run silently resumed from
+    // the snapshot's end-of-file offset, the rows would never reappear.
+    {
+        logmanager::LogStorage storage(db_path_);
+        ASSERT_TRUE(storage.init().empty());
+        std::string error;
+        const auto source = logmanager::to_native_bytes(directory_ / "a.log");
+        storage.replace_source_file(source, {}, &error);
+        ASSERT_TRUE(error.empty()) << error;
+    }
+    source_ = {directory_, "*.log", false};
+    ASSERT_TRUE(monitor_.start(source_, db_path_, logmanager::ParseFormat::Text, std::nullopt, false, true));
+    ASSERT_TRUE(wait_for_count(2U));
+    monitor_.stop();
+    logmanager::LogStorage storage(db_path_);
+    ASSERT_TRUE(storage.init().empty());
+    std::string error;
+    const auto rows = storage.query_page(0, 10, {}, {}, {}, &error);
+    ASSERT_EQ(rows.size(), 2U) << error;
+    EXPECT_EQ(rows.front().message, "one");
+    EXPECT_EQ(rows[1].message, "two");
+    // A normal restart now resumes from the freshly saved snapshot: no re-read,
+    // no duplicates.
+    start();
+    ASSERT_TRUE(wait_for_count(2U));
+}
+
 
 TEST_F(DirectoryMonitorTest, RestartAfterTruncationReplacesOldRows) {
     write("a.log", "2026-12-16 10:00:00 [INFO] [A] previous-long-line\n");
