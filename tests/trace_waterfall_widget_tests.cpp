@@ -15,13 +15,20 @@
 
 namespace {
 
+// The QApplication must outlive every Qt object in the process AND must never
+// be destroyed: on CI (Linux Qt6 + ASan) the static-destruction teardown of a
+// QApplication owned by static storage segfaults inside QGuiApplication's
+// destructor because Qt-internal static QThreadStorage entries are torn down
+// "before end of thread" while the app is still being destroyed. Creating it
+// once and leaking it (a single process-lifetime object, not a real leak)
+// sidesteps the whole static-destruction ordering problem.
 QApplication* ensure_application() {
+    static QApplication* owned_app = nullptr;
     static int argc = 1;
     static char app_name[] = "trace_waterfall_widget_tests";
     static char* argv[] = {app_name, nullptr};
-    static std::unique_ptr<QApplication> owned_app;
     if (!QApplication::instance())
-        owned_app = std::make_unique<QApplication>(argc, argv);
+        owned_app = new QApplication(argc, argv);  // intentionally never deleted
     return qobject_cast<QApplication*>(QApplication::instance());
 }
 
