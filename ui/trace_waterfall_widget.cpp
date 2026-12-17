@@ -74,7 +74,7 @@ void TraceWaterfallWidget::rebuild_viewport() {
     }
     content_span_us_ = std::max<std::int64_t>(max_us - min_us, 1);
     for (const auto& bar : intervals) {
-        const auto width_us = std::max(bar.end_us - bar.start_us, 1LL);
+        const auto width_us = std::max(bar.end_us - bar.start_us, std::int64_t{1});
         bars_.push_back({static_cast<int>(bar.record_index),
                          static_cast<double>(bar.start_us - min_us) / content_span_us_,
                          static_cast<double>(width_us) / content_span_us_,
