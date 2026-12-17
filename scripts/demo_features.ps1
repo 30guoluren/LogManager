@@ -21,6 +21,16 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# Put the Qt-bundled MinGW 13.1 runtime at the FRONT of PATH so any exe launched
+# from this script (LogManager.exe, gen_logs.exe, live_writer.exe) resolves its
+# C++ runtime to the matching libstdc++-6.dll even if a foreign toolchain
+# (e.g. C:\mingw64 with GCC 15.2) is earlier in the user's PATH. The exes also
+# carry these DLLs in their own build\ directory (CMake POST_BUILD copy), but
+# a script-level prefix keeps the headless steps deterministic too.
+if (Test-Path "D:\Software\Edit\Qt\Tools\mingw1310_64\bin\libstdc++-6.dll") {
+    $env:PATH = "D:\Software\Edit\Qt\Tools\mingw1310_64\bin;" + $env:PATH
+}
+
 if ($Build) {
     & cmake --build build
     if ($LASTEXITCODE -ne 0) { Write-Host "build failed" -ForegroundColor Red; exit 1 }

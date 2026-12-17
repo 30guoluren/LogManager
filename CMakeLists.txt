@@ -76,11 +76,54 @@ target_include_directories(LogManager PRIVATE include ui)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 target_link_libraries(LogManager PRIVATE Qt6::Widgets spdlog::spdlog Threads::Threads unofficial::sqlite3::sqlite3)
 
+# The exes link against the runtime libraries of whichever MinGW compiled them
+# (Qt-bundled 13.1 on the dev box). Windows DLL search checks the exe's own
+# directory before PATH, so deploy the matching runtime DLLs next to the
+# binaries: a run under a foreign PATH (e.g. a plain PowerShell terminal with
+# C:\mingw64 ahead of everything) then loads the *matching* libstdc++ instead
+# of an incompatible one, instead of dying inside it (0xC0000005).
+if(MINGW)
+    get_filename_component(MINGW_RUNTIME_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    foreach(MINGW_RUNTIME_DLL "libstdc++-6.dll" "libgcc_s_seh-1.dll" "libwinpthread-1.dll")
+        if(EXISTS "${MINGW_RUNTIME_BIN}/${MINGW_RUNTIME_DLL}")
+            add_custom_command(TARGET LogManager POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MINGW_RUNTIME_BIN}/${MINGW_RUNTIME_DLL}" "${CMAKE_CURRENT_BINARY_DIR}"
+                COMMENT "Deploying ${MINGW_RUNTIME_DLL} next to the binaries")
+        endif()
+    endforeach()
+endif()
+
+function(deploy_mingw_runtime target_name)
+    # Windows DLL search checks the exe's own directory before PATH. Deploying
+    # the matching runtime DLLs next to the binary makes every run pick the
+    # compatible libstdc++, even from terminals whose PATH resolves C:\mingw64
+    # first (an incompatible DLL there previously crashed LogManager with
+    # 0xC0000005 inside libstdc++-6.dll).
+    if(MINGW)
+        set(_runtime_dlls
+            "${MINGW_RUNTIME_BIN}/libstdc++-6.dll"
+            "${MINGW_RUNTIME_BIN}/libgcc_s_seh-1.dll"
+            "${MINGW_RUNTIME_BIN}/libwinpthread-1.dll")
+        foreach(_dll IN LISTS _runtime_dlls)
+            if(EXISTS "${_dll}")
+                list(APPEND _deploy_cmds COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "${CMAKE_CURRENT_BINARY_DIR}")
+            endif()
+        endforeach()
+        if(_deploy_cmds)
+            add_custom_command(TARGET ${target_name} POST_BUILD
+                ${_deploy_cmds}
+                COMMENT "Deploying matching MinGW runtime DLLs next to ${target_name}")
+        endif()
+    endif()
+endfunction()
+
 add_executable(gen_logs tools/gen_logs/gen_logs.cpp)
+deploy_mingw_runtime(gen_logs)
 
 add_executable(live_writer tools/live_writer/live_writer.cpp src/logger/logger.cpp)
 target_include_directories(live_writer PRIVATE include)
 target_link_libraries(live_writer PRIVATE spdlog::spdlog Threads::Threads)
+deploy_mingw_runtime(live_writer)
 
 enable_testing()
 find_package(GTest CONFIG REQUIRED)
