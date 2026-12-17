@@ -6,6 +6,10 @@
 
 #include <cstddef>
 #include <array>
+#include <functional>
+#include <cstdint>
+#include <string_view>
+#include <utility>
 #include <memory>
 #include <set>
 #include <string>
@@ -13,6 +17,12 @@
 #include <tuple>
 
 namespace logmanager {
+
+struct ClusterQuery {
+    std::vector<int> levels;  // Empty means all levels.
+    std::string keyword;
+    std::string module;
+};
 
 class LogStorage {
 public:
@@ -52,6 +62,14 @@ public:
     std::vector<LogRecord> query_page(std::size_t offset, std::size_t limit,
                                      const std::set<Level>& levels = {}, const std::string& keyword = {},
                                      const std::string& module = {}, std::string* error = nullptr) const;
+    std::size_t for_each_filtered(const ClusterQuery& query,
+                                  const std::function<bool(std::int64_t id, std::string_view message)>& visitor,
+                                  std::string* error = nullptr) const;
+    std::vector<LogRecord> query_by_ids(const std::vector<std::int64_t>& ids,
+                                        std::size_t offset, std::size_t limit,
+                                        std::string* error = nullptr) const;
+    std::vector<std::pair<std::int64_t, Level>> query_id_levels_by_ids(
+        const std::vector<std::int64_t>& ids, std::string* error = nullptr) const;
     std::vector<LogRecord> query_by_trace(const std::string& trace, std::size_t offset, std::size_t limit, std::string* error = nullptr) const;
     std::size_t trace_count(const std::string& trace, std::string* error = nullptr) const;
     std::size_t trace_source_file_count(const std::string& trace, std::string* error = nullptr) const;

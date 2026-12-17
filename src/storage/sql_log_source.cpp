@@ -41,6 +41,38 @@ std::vector<LogRecord> SqlLogSource::fetch_page(std::size_t offset, std::size_t 
                     : std::vector<LogRecord>{};
 }
 
+std::size_t SqlLogSource::for_each_filtered(
+    const ClusterQuery& query,
+    const std::function<bool(std::int64_t id, std::string_view message)>& visitor,
+    std::string* error) const {
+    if (!storage_) { if (error) *error = "SQL log source is not open"; return 0; }
+    return storage_->for_each_filtered(query, visitor, error);
+}
+
+std::size_t SqlLogSource::for_each_filtered(
+    const std::function<bool(std::int64_t id, std::string_view message)>& visitor,
+    std::string* error) const {
+    ClusterQuery query;
+    query.levels.reserve(levels_.size());
+    for (const auto level : levels_) query.levels.push_back(static_cast<int>(level));
+    query.keyword = keyword_;
+    query.module = module_;
+    return for_each_filtered(query, visitor, error);
+}
+
+std::vector<LogRecord> SqlLogSource::query_by_ids(const std::vector<std::int64_t>& ids,
+                                                  std::size_t offset, std::size_t limit,
+                                                  std::string* error) const {
+    if (!storage_) { if (error) *error = "SQL log source is not open"; return {}; }
+    return storage_->query_by_ids(ids, offset, limit, error);
+}
+
+std::vector<std::pair<std::int64_t, Level>> SqlLogSource::query_id_levels_by_ids(
+    const std::vector<std::int64_t>& ids, std::string* error) const {
+    if (!storage_) { if (error) *error = "SQL log source is not open"; return {}; }
+    return storage_->query_id_levels_by_ids(ids, error);
+}
+
 void SqlLogSource::apply_filter(const std::set<Level>& levels, const std::string& keyword,
                                 const std::string& module) {
     levels_ = levels; keyword_ = keyword; module_ = module; count_valid_ = false;

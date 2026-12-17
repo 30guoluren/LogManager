@@ -5,6 +5,7 @@
 #include "storage/log_storage.h"
 
 #include <memory>
+#include <functional>
 
 namespace logmanager {
 
@@ -15,6 +16,16 @@ public:
     std::string open(const std::string& db_path);
     std::size_t filtered_count() const override;
     std::vector<LogRecord> fetch_page(std::size_t offset, std::size_t limit) const override;
+    std::size_t for_each_filtered(const ClusterQuery& query,
+                                  const std::function<bool(std::int64_t id, std::string_view message)>& visitor,
+                                  std::string* error = nullptr) const;
+    std::size_t for_each_filtered(const std::function<bool(std::int64_t id, std::string_view message)>& visitor,
+                                  std::string* error = nullptr) const;
+    std::vector<LogRecord> query_by_ids(const std::vector<std::int64_t>& ids,
+                                        std::size_t offset, std::size_t limit,
+                                        std::string* error = nullptr) const;
+    std::vector<std::pair<std::int64_t, Level>> query_id_levels_by_ids(
+        const std::vector<std::int64_t>& ids, std::string* error = nullptr) const;
     void apply_filter(const std::set<Level>& levels, const std::string& keyword,
                       const std::string& module) override;
     void clear_filter() override;

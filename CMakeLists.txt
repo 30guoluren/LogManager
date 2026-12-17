@@ -56,6 +56,8 @@ add_executable(LogManager
     ui/log_table_model.h
     ui/trace_waterfall_widget.cpp
     ui/trace_waterfall_widget.h
+    ui/cluster_dialog.cpp
+    ui/cluster_dialog.h
     src/core/log_reader.cpp
     src/core/log_data_source.cpp
     src/core/encoding.cpp
@@ -75,6 +77,8 @@ add_executable(LogManager
     src/storage/sql_log_source.cpp
     src/analysis/trace_geometry.cpp
     include/analysis/trace_geometry.h
+    src/analysis/message_template.cpp
+    include/analysis/message_template.h
 )
 target_include_directories(LogManager PRIVATE include ui)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
@@ -251,3 +255,15 @@ add_test(NAME trace_waterfall_widget_tests COMMAND trace_waterfall_widget_tests)
 set_tests_properties(trace_waterfall_widget_tests PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(cluster_tests
+    tests/cluster_tests.cpp
+    src/analysis/message_template.cpp
+    src/storage/log_storage.cpp
+    src/storage/sqlite_db.cpp
+    src/storage/sql_log_source.cpp
+    src/parser/log_filter.cpp
+)
+target_include_directories(cluster_tests PRIVATE include)
+target_link_libraries(cluster_tests PRIVATE GTest::gtest_main unofficial::sqlite3::sqlite3)
+add_test(NAME cluster_tests COMMAND cluster_tests)

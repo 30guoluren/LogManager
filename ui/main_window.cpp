@@ -5,6 +5,7 @@
 #include "core/file_tailer.h"
 #include "log_table_model.h"
 #include "trace_waterfall_widget.h"
+#include "cluster_dialog.h"
 #include "parser/log_filter.h"
 #include "parser/log_format.h"
 #include "storage/sql_log_source.h"
@@ -107,7 +108,7 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent), model_(new LogTableModel(this)), table_(new QTableView(this)),
       search_edit_(new QLineEdit(this)), level_combo_(new QComboBox(this)),
       module_combo_(new QComboBox(this)), statistics_(new QLabel(this)),
-      directory_button_(nullptr), stop_button_(nullptr), trace_button_(nullptr) {
+      directory_button_(nullptr), stop_button_(nullptr), trace_button_(nullptr), cluster_button_(nullptr) {
     monitor_ = std::make_unique<logmanager::LogMonitor>();
     directory_monitor_ = std::make_unique<logmanager::DirectoryMonitor>();
     connect(monitor_.get(), &logmanager::LogMonitor::recordsAppended, this, &MainWindow::handleAppended, Qt::QueuedConnection);
@@ -154,6 +155,11 @@ MainWindow::MainWindow(QWidget* parent)
     connect(trace_button_, &QToolButton::clicked, this, &MainWindow::showTrace);
     auto* trend_button = new QToolButton(toolbar); trend_button->setText(QStringLiteral("趋势")); toolbar->addWidget(trend_button);
     connect(trend_button, &QToolButton::clicked, this, &MainWindow::showTrend);
+    cluster_button_ = new QToolButton(toolbar);
+    cluster_button_->setText(QStringLiteral("聚类..."));
+    cluster_button_->setEnabled(false);
+    toolbar->addWidget(cluster_button_);
+    connect(cluster_button_, &QToolButton::clicked, this, &MainWindow::showCluster);
     auto* archive_button = new QToolButton(toolbar);
     archive_button->setText(QStringLiteral("归档清理"));
     toolbar->addWidget(archive_button);
@@ -299,6 +305,23 @@ void MainWindow::showTrend() {
         chart_layout->addWidget(new TrendChart(std::move(data),&dialog));
     };
     connect(window,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[reload](int){reload();}); reload(); dialog.exec();
+}
+
+void MainWindow::showCluster() {
+    auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_);
+    if (!sql) return;
+    logmanager::ClusterQuery query;
+    const int selected_level = level_combo_->currentData().toInt();
+    if (selected_level >= 0) {
+        const auto levels = logmanager::LogFilter::levels_at_or_above(
+            static_cast<logmanager::Level>(selected_level));
+        query.levels.reserve(levels.size());
+        for (const auto level : levels) query.levels.push_back(static_cast<int>(level));
+    }
+    query.keyword = search_edit_->text().toStdString();
+    query.module = module_combo_->currentData().toString().toStdString();
+    ClusterDialog dialog(std::move(sql), std::move(query), this);
+    dialog.exec();
 }
 
 void MainWindow::checkAlerts() {
@@ -763,6 +786,8 @@ void MainWindow::applyFilters() {
         data_source_->apply_filter(levels, search_edit_->text().toStdString(), module);
         model_->refresh();
     }
+    if (cluster_button_)
+        cluster_button_->setEnabled(static_cast<bool>(std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)));
     updateStatistics();
 }
 

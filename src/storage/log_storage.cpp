@@ -322,6 +322,112 @@ std::vector<LogRecord> LogStorage::query_page(std::size_t offset, std::size_t li
     return records;
 }
 
+std::size_t LogStorage::for_each_filtered(
+    const ClusterQuery& query,
+    const std::function<bool(std::int64_t id, std::string_view message)>& visitor,
+    std::string* error) const {
+    std::set<Level> levels;
+    for (const int level : query.levels) levels.insert(static_cast<Level>(level));
+    std::string message_error;
+    auto execute = [&](bool use_fts, bool may_fallback) {
+        auto parts = make_where(levels, query.keyword, query.module, use_fts);
+        SqliteDb::Statement statement;
+        message_error = db_->prepare("SELECT id,message FROM logs WHERE 1=1" + parts.where + " ORDER BY id", statement);
+        if (!message_error.empty()) return std::pair<std::size_t, bool>{0, false};
+        for (std::size_t i = 0; i < parts.binds.size(); ++i) {
+            message_error = statement.bind(static_cast<int>(i + 1), parts.binds[i]);
+            if (!message_error.empty()) return std::pair<std::size_t, bool>{0, false};
+        }
+        std::size_t visited = 0;
+        int rc = SQLITE_OK;
+        while ((rc = statement.step()) == SQLITE_ROW) {
+            const auto id = std::get<std::int64_t>(statement.value(0));
+            const auto row_value = statement.value(1);
+            const auto text = std::get_if<std::string>(&row_value);
+            const std::string row_message = text ? *text : std::string{};
+            ++visited;
+            if (visitor && !visitor(id, row_message)) {
+                message_error.clear();
+                return std::pair<std::size_t, bool>{visited, true};
+            }
+        }
+        if (rc == SQLITE_DONE) {
+            message_error.clear();
+            return std::pair<std::size_t, bool>{visited, true};
+        }
+        message_error = db_->error();
+        return std::pair<std::size_t, bool>{visited, !may_fallback || visited != 0};
+    };
+    auto result = execute(true, true);
+    if (!result.second && !query.keyword.empty()) result = execute(false, false);
+    if (error) *error = message_error;
+    return result.first;
+}
+
+std::vector<LogRecord> LogStorage::query_by_ids(const std::vector<std::int64_t>& ids,
+                                               std::size_t offset, std::size_t limit,
+                                               std::string* error) const {
+    std::vector<LogRecord> records;
+    if (ids.empty() || limit == 0) { if (error) error->clear(); return records; }
+    std::vector<std::int64_t> ordered = ids;
+    std::sort(ordered.begin(), ordered.end());
+    ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+    std::size_t skipped = 0;
+    std::string message_error;
+    constexpr std::size_t kBindChunk = 500;
+    for (std::size_t base = 0; base < ordered.size() && records.size() < limit; base += kBindChunk) {
+        const auto count = std::min(kBindChunk, ordered.size() - base);
+        std::string sql = "SELECT timestamp,level,module,message,source_file,trace_id FROM logs WHERE id IN (";
+        std::vector<SqlValue> binds;
+        binds.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (i != 0) sql += ',';
+            sql += '?';
+            binds.emplace_back(ordered[base + i]);
+        }
+        sql += ") ORDER BY id";
+        std::vector<std::vector<SqlValue>> rows;
+        message_error = db_->query(sql, binds, rows);
+        if (!message_error.empty()) break;
+        for (const auto& row : rows) {
+            if (skipped < offset) { ++skipped; continue; }
+            records.push_back({as_text(row[0]), as_level(row[1]), as_text(row[2]), as_text(row[3]), {}, as_text(row[4]), as_text(row[5])});
+            if (records.size() == limit) break;
+        }
+    }
+    if (error) *error = message_error;
+    return records;
+}
+
+std::vector<std::pair<std::int64_t, Level>> LogStorage::query_id_levels_by_ids(
+    const std::vector<std::int64_t>& ids, std::string* error) const {
+    std::vector<std::pair<std::int64_t, Level>> result;
+    if (ids.empty()) { if (error) error->clear(); return result; }
+    std::vector<std::int64_t> ordered = ids;
+    std::sort(ordered.begin(), ordered.end());
+    ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+    std::string message_error;
+    constexpr std::size_t kBindChunk = 500;
+    for (std::size_t base = 0; base < ordered.size(); base += kBindChunk) {
+        const auto count = std::min(kBindChunk, ordered.size() - base);
+        std::string sql = "SELECT id,level FROM logs WHERE id IN (";
+        std::vector<SqlValue> binds;
+        binds.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (i != 0) sql += ',';
+            sql += '?';
+            binds.emplace_back(ordered[base + i]);
+        }
+        sql += ") ORDER BY id";
+        std::vector<std::vector<SqlValue>> rows;
+        message_error = db_->query(sql, binds, rows);
+        if (!message_error.empty()) break;
+        for (const auto& row : rows) result.emplace_back(std::get<std::int64_t>(row[0]), as_level(row[1]));
+    }
+    if (error) *error = message_error;
+    return result;
+}
+
 std::vector<LogRecord> LogStorage::query_by_trace(const std::string& trace, std::size_t offset,
                                                   std::size_t limit, std::string* error) const {
     std::vector<std::vector<SqlValue>> rows;

@@ -44,6 +44,7 @@ private slots:
     void archiveCleanup();
     void showTrace();
     void showTrend();
+    void showCluster();
     void checkAlerts();
 
 private:
@@ -67,6 +68,7 @@ private:
     QToolButton* directory_button_;
     QToolButton* stop_button_;
     QToolButton* trace_button_;
+    QToolButton* cluster_button_;
     std::string selected_trace_id_;
     QSystemTrayIcon* tray_ = nullptr;
     QTimer* alert_timer_ = nullptr;
