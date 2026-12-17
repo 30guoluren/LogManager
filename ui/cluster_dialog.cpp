@@ -4,6 +4,7 @@
 #include "storage/sql_log_source.h"
 
 #include <QDialogButtonBox>
+#include <QFontDatabase>
 #include <QHeaderView>
 #include <QLabel>
 #include <QTreeWidget>
@@ -15,19 +16,59 @@
 #include <unordered_map>
 
 namespace {
+
 constexpr std::size_t kChildPageSize = 500;
 constexpr int kItemKindRole = Qt::UserRole + 1;
 constexpr int kGroupItem = 0;
 constexpr int kLoadingItem = 1;
 constexpr int kMoreItem = 2;
 
-QString level_summary(const std::array<std::size_t, 6>& counts) {
-    static const std::array<const char*, 6> labels{"T", "D", "I", "W", "E", "F"};
+// Columns: 0 template/content, 1 occupancy, 2 time, 3 level, 4 module, 5 message.
+constexpr int kColContent = 0;
+constexpr int kColOccupancy = 1;
+constexpr int kColTime = 2;
+constexpr int kColLevel = 3;
+constexpr int kColModule = 4;
+constexpr int kColMessage = 5;
+
+// Palette deliberately matches the trace waterfall so both views read the
+// same way. index = static_cast<int>(Level).
+const QColor kLevelColors[] = {
+    QColor(158, 158, 158),  // TRACE gray
+    QColor(52, 152, 219),   // DEBUG blue
+    QColor(46, 204, 113),   // INFO green
+    QColor(241, 196, 15),   // WARN yellow
+    QColor(231, 76, 60),    // ERROR red
+    QColor(142, 30, 90)     // FATAL purple
+};
+const char* kLevelLetters[] = {"T", "D", "I", "W", "E", "F"};
+
+QString level_summary(const std::array<std::size_t, 6>& counts, int* dominant_level) {
     QStringList pieces;
-    for (std::size_t i = 0; i < counts.size(); ++i)
-        if (counts[i] != 0) pieces << QStringLiteral("%1:%2").arg(QLatin1String(labels[i])).arg(static_cast<qulonglong>(counts[i]));
-    return pieces.join(QStringLiteral(" "));
+    *dominant_level = -1;
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        if (counts[i] == 0) continue;
+        pieces << QStringLiteral("%1:%2").arg(QLatin1String(kLevelLetters[i])).arg(
+                     static_cast<qulonglong>(counts[i]));
+        *dominant_level = static_cast<int>(i);  // higher index = more severe, kept last
+    }
+    return pieces.join(QLatin1String(" "));
 }
+
+}  // namespace
+
+QString ClusterDialog::occupancy_bar(std::size_t count, std::size_t total, int cells) {
+    constexpr QChar kFilled(0x2588);  // █ filled block
+    constexpr QChar kEmpty(0x2591);   // ░ light shade
+    if (total == 0 || count == 0) return QString(cells, kEmpty);
+    const auto filled = static_cast<int>(
+        (static_cast<std::int64_t>(count) * cells + total / 2) / static_cast<std::int64_t>(total));
+    const auto n = std::clamp(filled, 1, cells);
+    return QString(n, kFilled) + QString(cells - n, kEmpty);
+}
+
+QBrush ClusterDialog::level_brush(logmanager::Level level) {
+    return QBrush(kLevelColors[static_cast<std::size_t>(level)]);
 }
 
 ClusterDialog::ClusterDialog(std::shared_ptr<logmanager::SqlLogSource> source,
@@ -36,18 +77,34 @@ ClusterDialog::ClusterDialog(std::shared_ptr<logmanager::SqlLogSource> source,
     setWindowTitle(QStringLiteral("消息模板聚类"));
     resize(1100, 650);
     auto* layout = new QVBoxLayout(this);
-    status_ = new QLabel(QStringLiteral("正在同步扫描当前筛选结果（最多 200,000 行）…"), this);
+    summary_ = new QLabel(this);
+    summary_->setText(QStringLiteral("正在扫描…"));
+    summary_->setStyleSheet(QStringLiteral("font-weight: 600; font-size: 15px; padding: 4px 2px;"));
+    layout->addWidget(summary_);
+    status_ = new QLabel(this);
+    status_->setStyleSheet(QStringLiteral("color: #777; padding: 0 2px 6px 2px;"));
     layout->addWidget(status_);
+
     tree_ = new QTreeWidget(this);
-    tree_->setColumnCount(5);
-    tree_->setHeaderLabels({QStringLiteral("模板 / 日志"), QStringLiteral("时间"), QStringLiteral("级别"),
+    tree_->setColumnCount(6);
+    tree_->setHeaderLabels({QStringLiteral("模板 / 日志"), QStringLiteral("占比"),
+                            QStringLiteral("时间"), QStringLiteral("级别"),
                             QStringLiteral("模块"), QStringLiteral("消息")});
-    tree_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(4, QHeaderView::Stretch);
+    tree_->setIndentation(22);
+    tree_->setStyleSheet(QStringLiteral(
+        "QTreeWidget::item { padding-top: 2px; padding-bottom: 2px; }"
+        "QTreeWidget::item:disabled { color: #999; }"));
+    auto* header = tree_->header();
+    header->setSectionResizeMode(kColOccupancy, QHeaderView::Fixed);
+    header->setSectionResizeMode(kColTime, QHeaderView::Fixed);
+    header->setSectionResizeMode(kColLevel, QHeaderView::Fixed);
+    header->setSectionResizeMode(kColModule, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(kColMessage, QHeaderView::Stretch);
+    tree_->setColumnWidth(kColOccupancy, 190);
+    tree_->setColumnWidth(kColTime, 140);
+    tree_->setColumnWidth(kColLevel, 90);
     layout->addWidget(tree_, 1);
+
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
@@ -67,7 +124,7 @@ void ClusterDialog::buildGroups() {
     if (built_) return;
     built_ = true;
     if (!source_) {
-        status_->setText(QStringLiteral("没有可用的 SQL 日志数据源。"));
+        summary_->setText(QStringLiteral("没有可用的 SQL 日志数据源。"));
         return;
     }
     struct CollectedGroup {
@@ -93,9 +150,10 @@ void ClusterDialog::buildGroups() {
         return true;
     }, &error);
     if (!error.empty()) {
-        status_->setText(QStringLiteral("聚类扫描失败：%1").arg(QString::fromStdString(error)));
+        summary_->setText(QStringLiteral("聚类扫描失败：%1").arg(QString::fromStdString(error)));
         return;
     }
+    scanned_total_ = visited;
 
     std::vector<std::int64_t> ids;
     ids.reserve(visited);
@@ -109,7 +167,7 @@ void ClusterDialog::buildGroups() {
     }
     const auto id_levels = source_->query_id_levels_by_ids(ids, &error);
     if (!error.empty()) {
-        status_->setText(QStringLiteral("读取级别汇总失败：%1").arg(QString::fromStdString(error)));
+        summary_->setText(QStringLiteral("读取级别汇总失败：%1").arg(QString::fromStdString(error)));
         return;
     }
     for (const auto& entry : id_levels) {
@@ -122,23 +180,45 @@ void ClusterDialog::buildGroups() {
         return left.pattern < right.pattern;
     });
 
+    const auto fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    const auto mono = fixed;
     tree_->clear();
     groups_.clear();
     for (auto& entry : collected) {
         auto* item = new QTreeWidgetItem(tree_);
-        const auto title = QStringLiteral("%1x %2").arg(static_cast<qulonglong>(entry.group.ids.size()))
-            .arg(QString::fromStdString(entry.pattern));
-        item->setText(0, title + QStringLiteral("   [%1]").arg(level_summary(entry.group.levels)));
+        const auto count = entry.group.ids.size();
+        item->setFont(kColContent, mono);
+        item->setText(kColContent, QString::fromStdString(entry.pattern));
+        item->setFont(kColOccupancy, mono);
+        const auto share = scanned_total_ == 0 ? 0 :
+            static_cast<double>(count) / static_cast<double>(scanned_total_) * 100.0;
+        item->setText(kColOccupancy,
+                      QStringLiteral("%1× %2  %3%").arg(static_cast<qulonglong>(count))
+                          .arg(occupancy_bar(count, scanned_total_))
+                          .arg(share >= 10 ? QString::number(share, 'f', 0)
+                                           : QString::number(share, 'f', 1)));
+        int dominant = -1;
+        const auto summary = level_summary(entry.group.levels, &dominant);
+        if (!summary.isEmpty()) {
+            item->setText(kColLevel, summary);
+            if (dominant >= 3)  // WARN and above: tint the cell so hot groups jump out
+                item->setForeground(kColLevel, level_brush(
+                    static_cast<logmanager::Level>(dominant)));
+        }
         item->setData(0, kItemKindRole, kGroupItem);
         groups_.emplace(item, std::move(entry.group));
         auto* placeholder = new QTreeWidgetItem(item);
-        placeholder->setText(0, QStringLiteral("展开以加载日志记录"));
+        placeholder->setText(kColContent, QStringLiteral("展开以加载日志记录"));
+        placeholder->setForeground(0, QBrush(QColor(150, 150, 150)));
         placeholder->setData(0, kItemKindRole, kLoadingItem);
     }
-    QString message = QStringLiteral("同步扫描 %1 行，得到 %2 个模板；展开模板以按页查看记录。")
-        .arg(static_cast<qulonglong>(visited)).arg(static_cast<qulonglong>(collected.size()));
-    if (capped) message += QStringLiteral(" 已达到 200,000 行上限，结果只覆盖当前筛选结果的前 200,000 行。");
-    status_->setText(message);
+    summary_->setText(QStringLiteral("扫描 %1 行 → %2 个模板（按行数排序，展开查看记录）")
+                         .arg(static_cast<qulonglong>(scanned_total_))
+                         .arg(static_cast<qulonglong>(collected.size())));
+    QString note;
+    if (capped)
+        note = QStringLiteral("已达 200,000 行上限，结果只覆盖当前筛选结果的前 200,000 行。");
+    status_->setText(note);
 }
 
 void ClusterDialog::loadNextPage(QTreeWidgetItem* group_item, QTreeWidgetItem* more_item) {
@@ -158,18 +238,23 @@ void ClusterDialog::loadNextPage(QTreeWidgetItem* group_item, QTreeWidgetItem* m
         status_->setText(QStringLiteral("加载记录失败：%1").arg(QString::fromStdString(error)));
         return;
     }
+    const auto mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     for (const auto& record : records) {
         auto* row = new QTreeWidgetItem(group_item);
-        row->setText(1, QString::fromStdString(record.timestamp));
-        row->setText(2, QString::fromLatin1(logmanager::level_name(record.level)));
-        row->setText(3, QString::fromStdString(record.module));
-        row->setText(4, QString::fromStdString(record.message));
+        row->setText(kColTime, QString::fromStdString(record.timestamp));
+        row->setText(kColLevel, QString::fromLatin1(logmanager::level_name(record.level)));
+        row->setForeground(kColLevel, level_brush(record.level));
+        row->setText(kColModule, QString::fromStdString(record.module));
+        row->setText(kColMessage, QString::fromStdString(record.message));
+        row->setFont(kColMessage, mono);
     }
     group.loaded += records.size();
     if (group.loaded < group.ids.size()) {
         auto* more = new QTreeWidgetItem(group_item);
-        more->setText(0, QStringLiteral("加载更多…"));
+        more->setText(kColContent, QStringLiteral("加载更多…（余 %1 条）")
+                                      .arg(static_cast<qulonglong>(group.ids.size() - group.loaded)));
+        more->setForeground(0, QBrush(QColor(120, 120, 120)));
         more->setData(0, kItemKindRole, kMoreItem);
-        new QTreeWidgetItem(more);
+        new QTreeWidgetItem(more);  // keep the "more" row expandable
     }
 }

@@ -267,3 +267,21 @@ add_executable(cluster_tests
 target_include_directories(cluster_tests PRIVATE include)
 target_link_libraries(cluster_tests PRIVATE GTest::gtest_main unofficial::sqlite3::sqlite3)
 add_test(NAME cluster_tests COMMAND cluster_tests)
+
+add_executable(cluster_visual_tests
+    tests/cluster_visual_tests.cpp
+    ui/cluster_dialog.cpp
+    ui/cluster_dialog.h
+    src/analysis/message_template.cpp
+    src/storage/log_storage.cpp
+    src/storage/sqlite_db.cpp
+    src/storage/sql_log_source.cpp
+    src/parser/log_filter.cpp
+)
+target_include_directories(cluster_visual_tests PRIVATE include ui)
+target_link_libraries(cluster_visual_tests PRIVATE
+    GTest::gtest_main Qt6::Widgets unofficial::sqlite3::sqlite3)
+add_test(NAME cluster_visual_tests COMMAND cluster_visual_tests)
+set_tests_properties(cluster_visual_tests PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

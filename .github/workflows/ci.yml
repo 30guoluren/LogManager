@@ -112,7 +112,7 @@ jobs:
           parser_tests logger_tests logger_thread_tests parser_format_tests
           reader_multi_tests parser_regex_tests storage_tests tailer_tests
           monitor_tests directory_monitor_tests trace_geometry_tests
-          trace_waterfall_widget_tests cluster_tests
+          trace_waterfall_widget_tests cluster_tests cluster_visual_tests
 
       - name: Run AddressSanitizer tests
         env:

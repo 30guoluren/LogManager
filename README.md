@@ -105,7 +105,7 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
-The current suite has **13/13 passing CTest targets**. CI also builds and runs all 13 GoogleTest targets under AddressSanitizer.
+The current suite has **14/14 passing CTest targets**. CI also builds and runs all 14 GoogleTest targets under AddressSanitizer.
 
 ### Headless commands
 
@@ -127,7 +127,7 @@ The cluster fixture command prints `cluster-smoke: 12 rows -> 2 templates` and r
 
 ## Contributing
 
-Run the 13 CTest targets before submitting changes. When adding a GoogleTest target, update the explicit target list in `.github/workflows/ci.yml`'s AddressSanitizer job; the current list matches CMake.
+Run the 14 CTest targets before submitting changes. When adding a GoogleTest target, update the explicit target list in `.github/workflows/ci.yml`'s AddressSanitizer job; the current list matches CMake.
 
 To create the two remaining real screenshots on Windows:
 
