@@ -15,7 +15,6 @@
 #include <unordered_map>
 
 namespace {
-constexpr std::size_t kClusterScanLimit = 200000;
 constexpr std::size_t kChildPageSize = 500;
 constexpr int kItemKindRole = Qt::UserRole + 1;
 constexpr int kGroupItem = 0;
@@ -90,7 +89,7 @@ void ClusterDialog::buildGroups() {
         }
         collected[found->second].group.ids.push_back(id);
         ++visited;
-        if (visited >= kClusterScanLimit) { capped = true; return false; }
+        if (visited >= logmanager::kMessageTemplateClusterScanLimit) { capped = true; return false; }
         return true;
     }, &error);
     if (!error.empty()) {

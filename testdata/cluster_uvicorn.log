@@ -1,0 +1,12 @@
+2026-12-17 10:00:00 [INFO] [uvicorn.access] 192.168.1.10:51000 - "GET /items/edc8a1b2c3d4ab00 HTTP/1.1" 200 OK
+2026-12-17 10:00:01 [INFO] [uvicorn.access] 192.168.1.11:51001 - "GET /items/edc8a1b2c3d4ab01 HTTP/1.1" 200 OK
+2026-12-17 10:00:02 [INFO] [uvicorn.access] 192.168.1.12:51002 - "GET /items/edc8a1b2c3d4ab02 HTTP/1.1" 200 OK
+2026-12-17 10:00:03 [INFO] [uvicorn.access] 192.168.1.13:51003 - "GET /items/edc8a1b2c3d4ab03 HTTP/1.1" 200 OK
+2026-12-17 10:00:04 [INFO] [uvicorn.access] 192.168.1.14:51004 - "GET /items/edc8a1b2c3d4ab04 HTTP/1.1" 200 OK
+2026-12-17 10:00:05 [INFO] [uvicorn.access] 192.168.1.15:51005 - "GET /items/edc8a1b2c3d4ab05 HTTP/1.1" 200 OK
+2026-12-17 10:00:06 [INFO] [uvicorn.access] 192.168.1.16:51006 - "GET /items/edc8a1b2c3d4ab06 HTTP/1.1" 200 OK
+2026-12-17 10:00:07 [INFO] [uvicorn.access] 192.168.1.17:51007 - "GET /items/edc8a1b2c3d4ab07 HTTP/1.1" 200 OK
+2026-12-17 10:00:08 [INFO] [uvicorn.access] 192.168.1.18:51008 - "GET /items/edc8a1b2c3d4ab08 HTTP/1.1" 200 OK
+2026-12-17 10:00:09 [INFO] [uvicorn.access] 192.168.1.19:51009 - "GET /items/edc8a1b2c3d4ab09 HTTP/1.1" 200 OK
+2026-12-17 10:00:10 [INFO] [uvicorn.access] 192.168.1.20:51010 - "GET /items/edc8a1b2c3d4ab10 HTTP/1.1" 404 Not Found
+2026-12-17 10:00:11 [INFO] [uvicorn.access] 192.168.1.21:51011 - "GET /items/edc8a1b2c3d4ab11 HTTP/1.1" 404 Not Found

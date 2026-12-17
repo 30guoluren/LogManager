@@ -5,6 +5,7 @@
 #include "core/directory_monitor.h"
 #include "core/log_data_source.h"
 #include "core/native_path.h"
+#include "analysis/message_template.h"
 #include "storage/sql_log_source.h"
 #include "storage/log_storage.h"
 #include "log_table_model.h"
@@ -27,6 +28,7 @@
 #include <thread>
 #include <iomanip>
 #include <ctime>
+#include <unordered_set>
 
 namespace {
 
@@ -43,6 +45,27 @@ std::optional<logmanager::Level> parse_level(const std::string& text) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 3 && std::string(argv[1]) == "--cluster-smoke") {
+        logmanager::LogStorage storage(argv[2]);
+        if (const auto error = storage.init(); !error.empty()) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        std::unordered_set<std::string> templates;
+        std::size_t scanned = 0;
+        std::string error;
+        const auto rows = storage.for_each_filtered({}, [&](std::int64_t, std::string_view message) {
+            templates.insert(logmanager::normalize_message_template(message));
+            ++scanned;
+            return scanned < logmanager::kMessageTemplateClusterScanLimit;
+        }, &error);
+        if (!error.empty()) {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        std::cout << "cluster-smoke: " << rows << " rows -> " << templates.size() << " templates\n";
+        return rows > 0 && templates.size() < rows ? 0 : 1;
+    }
     if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--trend") {
         int minutes = 60;
         if (argc == 4) { try { minutes = std::stoi(argv[3]); } catch (...) { minutes = 0; } }

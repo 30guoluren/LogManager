@@ -1,5 +1,5 @@
-# One-click demo: build, then open LogManager with freshly generated data so the
-# trace / trend / tray-alert features are all visible and screenshot-ready.
+# One-click demo: build, generate trace/trend data, verify clustering headlessly,
+# then open LogManager with freshly generated data.
 #
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\demo_features.ps1 [-Build] [-CloseAfter 120]
@@ -10,7 +10,8 @@
 #   3. testdata\generated\demo_trace.log   = --trace 300          (100 distinct trace ids -> trace view)
 #   4. Import both into SQLite (index_cache\demo_*.db) - import itself proves the trace data path
 #   5. Headless --trend query sanity check
-#   6. Open the GUI on demo_recent.log; auto-close after -CloseAfter seconds (0 = keep open)
+#   6. Import a checked-in Uvicorn-shaped access fixture and run --cluster-smoke
+#   7. Open the GUI on demo_recent.log; auto-close after -CloseAfter seconds (0 = keep open)
 
 param(
     [switch]$Build,
@@ -81,7 +82,20 @@ foreach ($demo in @("demo_recent", "demo_trace")) {
 & $lm --trend "index_cache\demo_recent.db" 5
 if ($LASTEXITCODE -ne 0) { Write-Host "--trend query failed" -ForegroundColor Red; exit 1 }
 
-# 5) GUI: open demo_recent.log. While it is up you can:
+# 5) Deterministic access-log cluster fixture. The envelope is the application's
+#    standard timestamp/level/module format; each message is Uvicorn-shaped.
+$clusterFixture = "testdata\cluster_uvicorn.log"
+$clusterImport = & $lm --index $clusterFixture 2>&1
+if ($LASTEXITCODE -ne 0) {
+    $clusterImport | ForEach-Object { Write-Host $_ }
+    Write-Host "cluster fixture import failed" -ForegroundColor Red
+    exit 1
+}
+Write-Host ("Imported " + $clusterFixture)
+& $lm --cluster-smoke "index_cache\cluster_uvicorn.db"
+if ($LASTEXITCODE -ne 0) { Write-Host "--cluster-smoke failed" -ForegroundColor Red; exit 1 }
+
+# 6) GUI: open demo_recent.log. While it is up you can:
 #   - click the trend toolbar button and pick "last 5 minutes" (trend dialog)
 #   - select any row carrying a trace id and click the trace toolbar button (trace chain dialog)
 #   - open the tray icon menu to change the alert threshold; a balloon pops when it fires

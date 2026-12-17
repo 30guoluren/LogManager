@@ -344,3 +344,19 @@ trace 数据通路已贯通：`LogRecord.trace_id` + `extract_trace_ids()`（消
 - README 更新至 v2.0（功能、架构、无头入口、trace 基线、10/10 测试、CI 目标列表、已知问题含 1M 导入 11.1s 说明）。
 - 打 `v2.0.0` annotated tag，与 v1.0.0 / v1.1.0 同规范。
 - 遗留（有意不阻塞 tag）：1GB 性能补测（资源受限冻结）、1M 导入挂起 trace 索引优化、目录监控 RDCW 在 Linux 的 6s wait_for_count 用例超时风险（CI 观察）。
+
+## 2026-12-17 Portfolio closeout（Phase 3）
+
+### 阶段与提交
+
+- **Phase 1 — Trace waterfall**：`448c5f2`。增加纯时间戳/区间几何逻辑和无 MOC 的 Gantt waterfall，嵌入 trace 对话框；增加几何与 offscreen widget 测试及 `--trace-smoke`。
+- **Phase 2 — Message-template clustering**：`734e73c`。按当前筛选结果执行只读聚类，分组行支持懒加载；没有 schema、迁移或索引变化，扫描上限为 200,000 行。
+- **Phase 3 — Portfolio wrap-up**：重写 README 工程叙述；演示脚本导入确定性的 Uvicorn-shaped access-message fixture，并调用 `--cluster-smoke` 输出行数到模板数；补全本节 closeout。当前 CTest 为 13/13，CMake 和 CI ASan 的 13 个测试目标一致。
+
+### 已知限制与本次延后项
+
+- 资源受限的 1 GB 性能测试继续冻结，仍未得到有效数据；不把它写成已验收结果。
+- 不增加 GIN/Uvicorn 的 ingest-time timestamp 选项。没有时间戳的行仍按设计显示为 parse error。
+- 不实现已打开 cluster dialog 的实时更新；关闭并重新打开后才会反映新到达的记录。
+- 1M 导入期间挂起 `idx_trace` 的优化仍未实施；当前 11.1 s 基线包含 FTS rebuild。
+- 新的 `trace-waterfall.png` 与 `cluster-view.png` 没有伪造或占位图。README 的 Contributing 部分记录了用真实运行界面手动捕获这两张图的精确步骤。
