@@ -19,6 +19,7 @@ namespace {
 // last_write_time, or directory iterator throws filesystem_error ("Cannot
 // convert character sequence: Illegal byte sequence"). Fix the whole problem at
 // the byte->path boundary and never call the throwing conversions again.
+#ifdef _WIN32
 bool is_valid_utf8(const std::string_view bytes) {
     for (std::size_t i = 0; i < bytes.size();) {
         const auto lead = static_cast<unsigned char>(bytes[i]);
@@ -35,6 +36,7 @@ bool is_valid_utf8(const std::string_view bytes) {
     }
     return true;
 }
+#ifdef _WIN32
 std::wstring ansi_to_wide(const char* bytes, std::size_t size) {
     const auto wide_len = ::MultiByteToWideChar(CP_ACP, 0, bytes, static_cast<int>(size),
                                                  nullptr, 0);
@@ -43,6 +45,7 @@ std::wstring ansi_to_wide(const char* bytes, std::size_t size) {
         ::MultiByteToWideChar(CP_ACP, 0, bytes, static_cast<int>(size), wide.data(), wide_len);
     return wide;
 }
+#endif  // _WIN32
 }  // namespace
 
 // Bytes coming from the OS (QFile::encodeName, GetCommandLineW-free Win32 APIs)
