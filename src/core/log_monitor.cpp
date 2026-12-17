@@ -1,4 +1,5 @@
 #include "core/log_monitor.h"
+#include "core/native_path.h"
 #include "core/trace_extractor.h"
 #include "core/writer_timestamp.h"
 
@@ -119,7 +120,7 @@ void LogMonitor::run() {
                 pending.clear();
                 replace_pending = true;
                 std::string error;
-                storage.replace_source_file(file_.string(), {}, &error);
+                storage.replace_source_file(to_native_bytes(file_), {}, &error);
                 if (!error.empty()) throw std::runtime_error(error);
                 const auto status = static_cast<int>(state.status);
                 QMetaObject::invokeMethod(this, [this, status] { emit fileStateChanged(status); }, Qt::QueuedConnection);
@@ -134,7 +135,7 @@ void LogMonitor::run() {
                     auto parsed = regex_ ? LogParser::parse_stream(stream, *regex_) : LogParser::parse_stream(stream, format_);
                     extract_trace_ids(parsed.records, regex_);
                     parse_error_count_ += parsed.error_count;
-                    for (auto& record : parsed.records) record.source_file = file_.string();
+                    for (auto& record : parsed.records) record.source_file = to_native_bytes(file_);
                     const auto captured_us = std::chrono::duration_cast<std::chrono::microseconds>(
                         captured_at.time_since_epoch()).count();
                     {
@@ -150,7 +151,7 @@ void LogMonitor::run() {
                         const auto started = std::chrono::steady_clock::now();
                         std::string error;
                         const auto count = replace_pending
-                            ? storage.replace_source_file(file_.string(), parsed.records, &error)
+                            ? storage.replace_source_file(to_native_bytes(file_), parsed.records, &error)
                             : storage.append_batch(parsed.records, &error);
                         if (!error.empty()) throw std::runtime_error(error);
                         replace_pending = false;

@@ -1,4 +1,5 @@
 #include "core/directory_monitor.h"
+#include "core/native_path.h"
 #include "core/trace_extractor.h"
 
 #include "core/file_tailer.h"
@@ -64,6 +65,12 @@ std::int64_t mtime_ticks(const std::filesystem::path& path) {
     const auto time = std::filesystem::last_write_time(path, error);
     return error ? 0 : static_cast<std::int64_t>(time.time_since_epoch().count());
 }
+// Path keys for the snapshot map, SQLite source_file values, and status-bar
+// display must be the OS native/ANSI byte form (to_native_bytes): that is what
+// LogStorage and QFile::encodeName expect. The legacy path.string() call threw
+// filesystem_error ("Cannot convert character sequence: Illegal byte sequence")
+// on MinGW once a path contained non-ASCII characters, e.g. the Chinese folder
+// "闲聊", which took the whole worker thread — and thus the GUI process — down.
 }
 
 DirectoryMonitor::DirectoryMonitor(QObject* parent) : QObject(parent) {}
@@ -115,7 +122,7 @@ void DirectoryMonitor::run() {
     try {
         auto snapshot_path = std::filesystem::path(db_path_);
         snapshot_path.replace_extension(".meta");
-        const auto snapshot_file = snapshot_path.string();
+        const auto snapshot_file = to_native_bytes(snapshot_path);
         auto snapshot = load_snapshot(snapshot_file);
         LogStorage storage(db_path_);
         const auto init_error = storage.init();
@@ -157,9 +164,9 @@ void DirectoryMonitor::run() {
             for (auto current = tracked.begin(); current != tracked.end();) {
                 if (present.find(current->first) == present.end()) {
                     std::string error;
-                    storage.replace_source_file(current->first.string(), {}, &error);
+                    storage.replace_source_file(to_native_bytes(current->first), {}, &error);
                     if (!error.empty()) throw std::runtime_error(error);
-                    snapshot.erase(current->first.string());
+                    snapshot.erase(to_native_bytes(current->first));
                     current = tracked.erase(current);
                     ++removed;
                 } else {
@@ -174,7 +181,7 @@ void DirectoryMonitor::run() {
                         tracked.erase(entry);
                         continue;
                     }
-                    const auto saved = snapshot.find(path.string());
+                    const auto saved = snapshot.find(to_native_bytes(path));
                     std::error_code size_error;
                     const auto size = std::filesystem::file_size(path, size_error);
                     if (saved != snapshot.end() && !size_error && size >= saved->second.size &&
@@ -182,7 +189,7 @@ void DirectoryMonitor::run() {
                         entry->second.consumed_offset = saved->second.offset;
                     } else {
                         std::string error;
-                        storage.replace_source_file(path.string(), {}, &error);
+                        storage.replace_source_file(to_native_bytes(path), {}, &error);
                         if (!error.empty()) throw std::runtime_error(error);
                     }
                     ++added;
@@ -193,7 +200,7 @@ void DirectoryMonitor::run() {
                 if (state.status == TailerState::Status::Truncated ||
                     state.status == TailerState::Status::Replaced) {
                     std::string error;
-                    storage.replace_source_file(path.string(), {}, &error);
+                    storage.replace_source_file(to_native_bytes(path), {}, &error);
                     if (!error.empty()) throw std::runtime_error(error);
                     entry->second.pending.clear();
                     entry->second.consumed_offset = 0;
@@ -213,7 +220,7 @@ void DirectoryMonitor::run() {
                                      : LogParser::parse_stream(stream, format_);
                 extract_trace_ids(parsed.records, regex_);
                 parse_error_count_ += parsed.error_count;
-                for (auto& record : parsed.records) record.source_file = path.string();
+                for (auto& record : parsed.records) record.source_file = to_native_bytes(path);
                 {
                     std::lock_guard<std::mutex> lock(latency_mutex_);
                     for (const auto& record : parsed.records) {
@@ -233,20 +240,20 @@ void DirectoryMonitor::run() {
             for (const auto& [path, file] : tracked) {
                 std::error_code size_error;
                 const auto size = std::filesystem::file_size(path, size_error);
-                if (!size_error) snapshot[path.string()] = {size, mtime_ticks(path), file.consumed_offset};
+                if (!size_error) snapshot[to_native_bytes(path)] = {size, mtime_ticks(path), file.consumed_offset};
             }
             save_snapshot(snapshot_file, snapshot);
 
             if (added != 0 || removed != 0) {
                 QMetaObject::invokeMethod(this, [this, added, removed, newest] {
-                    emit sourceChanged(added, removed, QString::fromStdString(newest.string()));
+                    emit sourceChanged(added, removed, QString::fromLocal8Bit(to_native_bytes(newest).c_str()));
                 }, Qt::QueuedConnection);
             }
         }
         for (const auto& [path, file] : tracked) {
             std::error_code size_error;
             const auto size = std::filesystem::file_size(path, size_error);
-            if (!size_error) snapshot[path.string()] = {size, mtime_ticks(path), file.consumed_offset};
+            if (!size_error) snapshot[to_native_bytes(path)] = {size, mtime_ticks(path), file.consumed_offset};
         }
         save_snapshot(snapshot_file, snapshot);
     } catch (const std::exception& ex) {

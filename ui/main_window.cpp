@@ -7,6 +7,7 @@
 #include "parser/log_filter.h"
 #include "parser/log_format.h"
 #include "storage/sql_log_source.h"
+#include "core/native_path.h"
 
 #include <QComboBox>
 #include <QCheckBox>
@@ -266,7 +267,7 @@ void MainWindow::showTrend() {
     if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
         if (!opened_paths_.empty()) db_path = QStringLiteral("index_cache/%1.db").arg(QFileInfo(QString::fromLocal8Bit(opened_paths_.front().c_str())).completeBaseName()).toStdString();
         else if (!directory_source_.directory.empty()) {
-            auto normalized = QString::fromStdString(directory_source_.directory.string());
+            auto normalized = QString::fromLocal8Bit(logmanager::to_native_bytes(directory_source_.directory).c_str());
             const auto digest = QCryptographicHash::hash(normalized.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
             db_path = QStringLiteral("index_cache/dirs/%1.db").arg(QString::fromLatin1(digest)).toStdString();
         }
@@ -294,7 +295,7 @@ void MainWindow::checkAlerts() {
     QString db_path;
     if (!opened_paths_.empty()) db_path=QStringLiteral("index_cache/%1.db").arg(QFileInfo(QString::fromLocal8Bit(opened_paths_.front().c_str())).completeBaseName());
     else if (!directory_source_.directory.empty()) {
-        auto normalized = QString::fromStdString(directory_source_.directory.string());
+        auto normalized = QString::fromLocal8Bit(logmanager::to_native_bytes(directory_source_.directory).c_str());
         const auto digest = QCryptographicHash::hash(normalized.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
         db_path = QStringLiteral("index_cache/dirs/%1.db").arg(QString::fromLatin1(digest));
     }
@@ -323,7 +324,7 @@ bool MainWindow::runTraceSmoke() {
 
 void MainWindow::startMonitor(const std::string& file, const QString& db_path, bool use_rdcw) {
     directory_monitor_->stop();
-    if (!monitor_->start(std::filesystem::u8path(file), QFile::encodeName(db_path).toStdString(),
+    if (!monitor_->start(logmanager::native_path(file), QFile::encodeName(db_path).toStdString(),
                          regex_format_ ? logmanager::ParseFormat::Text : logmanager::detect_format(file),
                          regex_format_, use_rdcw)) {
         statusBar()->showMessage(QStringLiteral("无法启动文件跟随: ") + QString::fromStdString(file));
@@ -373,7 +374,7 @@ void MainWindow::monitorDirectory() {
     if (dialog.exec() != QDialog::Accepted) return;
 
     monitor_->stop(); directory_monitor_->stop();
-    directory_source_ = {std::filesystem::u8path(QFile::encodeName(directory).toStdString()),
+    directory_source_ = {logmanager::native_path(QFile::encodeName(directory).toStdString()),
                          glob->text().toStdString(), recursive->isChecked()};
     QDir().mkpath(QStringLiteral("index_cache/dirs"));
     auto normalized = QDir(directory).canonicalPath();
@@ -409,7 +410,7 @@ void MainWindow::handleDirectoryAppended(int count) {
     handleAppended(count);
     const auto pattern = directory_source_.glob.empty() ? QStringLiteral("*") : QString::fromStdString(directory_source_.glob);
     statusBar()->showMessage(QStringLiteral("监控目录: %1 (%2, %3 个文件)%4")
-        .arg(QString::fromStdString(directory_source_.directory.string()), pattern)
+        .arg(QString::fromLocal8Bit(logmanager::to_native_bytes(directory_source_.directory).c_str()), pattern)
         .arg(directory_file_count_)
         .arg(directory_activity_.isEmpty() ? QString() : QStringLiteral(" | 活动: ") + directory_activity_));
 }
@@ -419,7 +420,7 @@ void MainWindow::handleDirectorySourceChanged(int added, int removed, const QStr
     directory_activity_ = newest_path.isEmpty() ? QString() : QFileInfo(newest_path).fileName();
     const auto pattern = directory_source_.glob.empty() ? QStringLiteral("*") : QString::fromStdString(directory_source_.glob);
     statusBar()->showMessage(QStringLiteral("监控目录: %1 (%2, %3 个文件)%4")
-        .arg(QString::fromStdString(directory_source_.directory.string()), pattern)
+        .arg(QString::fromLocal8Bit(logmanager::to_native_bytes(directory_source_.directory).c_str()), pattern)
         .arg(directory_file_count_)
         .arg(directory_activity_.isEmpty() ? QString() : QStringLiteral(" | 活动: ") + directory_activity_));
     if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {

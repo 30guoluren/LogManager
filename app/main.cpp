@@ -4,6 +4,7 @@
 #include "core/log_monitor.h"
 #include "core/directory_monitor.h"
 #include "core/log_data_source.h"
+#include "core/native_path.h"
 #include "storage/sql_log_source.h"
 #include "storage/log_storage.h"
 #include "log_table_model.h"
@@ -79,7 +80,7 @@ int main(int argc, char* argv[]) {
     }
     if (argc == 4 && std::string(argv[1]) == "--selftest" && std::string(argv[2]) == "--perf") {
         using Clock = std::chrono::steady_clock;
-        const std::filesystem::path file_path = std::filesystem::u8path(argv[3]);
+        const std::filesystem::path file_path = logmanager::argv_path(argv[3]);
         const auto open_started = Clock::now();
         std::ifstream input(file_path, std::ios::binary);
         if (!input) {
@@ -157,7 +158,7 @@ int main(int argc, char* argv[]) {
         QCoreApplication application(argc, argv);
         logmanager::LogMonitor monitor;
         const auto db_path = (std::filesystem::temp_directory_path() / "logmanager-tail-live.db").string();
-        if (!monitor.start(std::filesystem::u8path(argv[2]), db_path,
+        if (!monitor.start(logmanager::argv_path(argv[2]), db_path,
                            logmanager::detect_format(argv[2]), std::nullopt, use_rdcw)) {
             std::cerr << "Unable to start monitor\n"; return 1;
         }
@@ -193,7 +194,7 @@ int main(int argc, char* argv[]) {
             else { std::cerr << "Unknown tail-live-dir option: " << argv[i] << '\n'; return 2; }
         }
         QCoreApplication application(argc, argv);
-        logmanager::MonitorSource source{std::filesystem::u8path(argv[2]), glob, false};
+        logmanager::MonitorSource source{logmanager::argv_path(argv[2]), glob, false};
         const auto paths = logmanager::enumerate(source);
         const auto format = paths.empty() ? logmanager::ParseFormat::Text
             : logmanager::detect_format(paths.front().string());
