@@ -67,6 +67,21 @@ void LogTableModel::refresh() {
     endResetModel();
 }
 
+void LogTableModel::appendRows(std::size_t old_filtered_total) {
+    // The monitor just committed a batch to the end of the data source. The view
+    // shows the filtered result set, so only the rows after the caller's
+    // pre-append filtered total are new here; a filter may keep every appended
+    // row out, in which case nothing is inserted (and the view is left alone).
+    const auto new_total = source_ ? source_->filtered_count() : 0;
+    if (!source_ || new_total <= old_filtered_total) return;
+    base_offset_ = static_cast<std::size_t>(-1);
+    page_records_.clear();
+    const int first = static_cast<int>(old_filtered_total);
+    const int last = static_cast<int>(new_total) - 1;
+    beginInsertRows(QModelIndex(), first, last);
+    endInsertRows();
+}
+
 std::optional<logmanager::LogRecord> LogTableModel::record_at(int row) const {
     if (row < 0 || !source_ || static_cast<std::size_t>(row) >= source_->filtered_count()) return std::nullopt;
     const auto page_offset = (static_cast<std::size_t>(row) / page_size_) * page_size_;

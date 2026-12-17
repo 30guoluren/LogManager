@@ -23,6 +23,12 @@ public:
 
     void setDataSource(std::shared_ptr<logmanager::LogDataSource> source);
     void refresh();
+    // Live-monitoring append: the monitor's batch landed at the end of the filtered
+    // result set. Instead of beginResetModel() (a full table repaint that stutters on
+    // large views), insert only the new tail rows; data() refetches lazily on demand.
+    // Pass the view's filtered total from BEFORE the append so the inserted range is
+    // exact (a filter can keep every appended row out, in which case nothing inserts).
+    void appendRows(std::size_t old_filtered_total);
     std::optional<logmanager::LogRecord> record_at(int row) const;
 
 private:

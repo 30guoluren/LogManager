@@ -47,7 +47,8 @@ private slots:
 
 private:
     void updateModuleOptions();
-    void updateStatistics(const std::vector<logmanager::LogRecord>& filtered);
+    void updateStatistics();
+    void refreshLiveStatistics();
     void startMonitor(const std::string& file, const QString& db_path, bool use_rdcw = true);
     void handleAppended(int count);
     void handleFileState(int status);
@@ -68,6 +69,8 @@ private:
     std::string selected_trace_id_;
     QSystemTrayIcon* tray_ = nullptr;
     QTimer* alert_timer_ = nullptr;
+    QTimer* stats_refresh_timer_ = nullptr;
+    bool stats_stale_ = false;
     std::size_t alert_threshold_ = 10;
     std::chrono::steady_clock::time_point last_alert_{};
     std::vector<logmanager::LogRecord> records_;

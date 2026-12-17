@@ -58,6 +58,9 @@
 
 namespace {
 constexpr int kSearchDebounceIntervalMs = 200;
+// Live-monitoring statistics coalescing: the bottom bar refreshes at most once
+// per interval, so monitor batches never block the UI on a heavy COUNT.
+constexpr int kStatisticsDebounceIntervalMs = 250;
 const char* level_label(logmanager::Level level) {
     switch (level) {
     case logmanager::Level::trace: return "TRACE";
@@ -211,11 +214,15 @@ MainWindow::MainWindow(QWidget* parent)
         trace_button_->setEnabled(record && !record->trace_id.empty());
         if (!record || record->trace_id.empty()) {
             if (record) statusBar()->showMessage(QStringLiteral("该行无 trace_id"));
+            refreshLiveStatistics();
             return;
         }
         selected_trace_id_ = record->trace_id;
         if (const auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_))
             statusBar()->showMessage(QStringLiteral("trace %1 命中 %2 条").arg(QString::fromStdString(selected_trace_id_)).arg(sql->trace_count(selected_trace_id_)));
+        // A monitor batch may have landed since the last label refresh; coalesced
+        // here so the "当前" count in the bottom bar tracks the selected row.
+        refreshLiveStatistics();
     });
     connect(table_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
         auto* bar = table_->verticalScrollBar();
@@ -240,8 +247,16 @@ MainWindow::MainWindow(QWidget* parent)
     if (tray_->icon().isNull()) { QPixmap pixmap(16,16); pixmap.fill(QColor("#e74c3c")); tray_->setIcon(QIcon(pixmap)); }
     tray_->show();
     alert_timer_ = new QTimer(this); alert_timer_->setInterval(30000); connect(alert_timer_, &QTimer::timeout, this, &MainWindow::checkAlerts); alert_timer_->start();
+    stats_refresh_timer_ = new QTimer(this);
+    stats_refresh_timer_->setSingleShot(true);
+    stats_refresh_timer_->setInterval(kStatisticsDebounceIntervalMs);
+    connect(stats_refresh_timer_, &QTimer::timeout, this, [this] {
+        if (!stats_stale_) return;
+        stats_stale_ = false;
+        updateStatistics();
+    });
     statusBar()->showMessage(QStringLiteral("就绪"));
-    updateStatistics({});
+    updateStatistics();
 }
 
 MainWindow::~MainWindow() { if (monitor_) monitor_->stop(); if (directory_monitor_) directory_monitor_->stop(); }
@@ -408,7 +423,7 @@ void MainWindow::handleDirectorySourceChanged(int added, int removed, const QStr
         .arg(directory_file_count_)
         .arg(directory_activity_.isEmpty() ? QString() : QStringLiteral(" | 活动: ") + directory_activity_));
     if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
-        sql->invalidate_count(); updateModuleOptions(); model_->refresh(); updateStatistics({});
+        sql->invalidate_count(); updateModuleOptions(); model_->refresh(); updateStatistics();
     }
 }
 
@@ -465,17 +480,15 @@ void MainWindow::showTrace() {
 }
 
 void MainWindow::handleAppended(int count) {
+    // Incremental view update instead of beginResetModel(): a full reset repaints
+    // every visible row on every monitor batch, which is what made the table
+    // stutter during live monitoring. New rows land at the filtered tail only.
+    const std::size_t old_total = model_->rowCount();  // still the pre-append cached count
     if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
         sql->invalidate_count();
-        std::string error;
-        total_records_ = sql->total_count(&error);
-        level_counts_ = sql->total_level_counts(&error);
-    } else if (std::dynamic_pointer_cast<logmanager::MemoryLogSource>(data_source_)) {
-        total_records_ = records_.size();
-        level_counts_.fill(0);
-        for (const auto& record : records_) ++level_counts_[static_cast<std::size_t>(record.level)];
     }
-    model_->refresh();
+    if (count > 0) model_->appendRows(old_total);
+    refreshLiveStatistics();
     if (follow_bottom_) {
         table_->scrollToBottom();
         statusBar()->showMessage(QStringLiteral("跟随中"));
@@ -484,7 +497,35 @@ void MainWindow::handleAppended(int count) {
         statusBar()->showMessage(QStringLiteral("已暂停跟随(新 %1 条)").arg(paused_new_rows_));
     }
     if (!file_state_notice_.isEmpty()) statusBar()->showMessage(file_state_notice_);
-    updateStatistics({});
+}
+
+void MainWindow::refreshLiveStatistics() {
+    // The status label would otherwise run a full filtered COUNT + 6-way level
+    // count on every monitor batch. Coalesce with a single-shot timer: a batch
+    // that arrives while the timer is running just restarts it, so at most one
+    // refresh runs per interval and the table never blocks on a heavy COUNT.
+    stats_stale_ = true;
+    if (stats_refresh_timer_) stats_refresh_timer_->start();
+}
+
+void MainWindow::updateStatistics() {
+    if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
+        std::string error;
+        total_records_ = sql->total_count(&error);
+        level_counts_ = sql->total_level_counts(&error);
+    } else if (auto memory = std::dynamic_pointer_cast<logmanager::MemoryLogSource>(data_source_)) {
+        total_records_ = memory->records().size();
+        level_counts_.fill(0);
+        for (const auto& record : memory->records()) ++level_counts_[static_cast<std::size_t>(record.level)];
+    }
+    std::array<qulonglong, 6> counts{};
+    for (std::size_t i=0;i<counts.size();++i) counts[i]=level_counts_[i];
+    statistics_->setText(
+        QStringLiteral("总行数 %1 | 当前 %2 | TRACE %3 DEBUG %4 INFO %5 WARN %6 ERROR %7 FATAL %8")
+            .arg(static_cast<qulonglong>(total_records_))
+            .arg(static_cast<qulonglong>(data_source_ ? data_source_->filtered_count() : 0))
+            .arg(counts[0]).arg(counts[1]).arg(counts[2]).arg(counts[3]).arg(counts[4]).arg(counts[5]) +
+            QStringLiteral(" | 解析错误 %1").arg(static_cast<qulonglong>(parse_error_count_)));
 }
 
 void MainWindow::handleFileState(int status) {
@@ -503,7 +544,7 @@ void MainWindow::handleFileState(int status) {
         level_counts_.fill(0);
     }
     model_->refresh();
-    updateStatistics({});
+    updateStatistics();
     statusBar()->showMessage(file_state_notice_);
 }
 
@@ -663,26 +704,6 @@ void MainWindow::applyFilters() {
         data_source_->apply_filter(levels, search_edit_->text().toStdString(), module);
         model_->refresh();
     }
-    updateStatistics({});
-}
-
-void MainWindow::updateStatistics(const std::vector<logmanager::LogRecord>& filtered) {
-    if (auto sql = std::dynamic_pointer_cast<logmanager::SqlLogSource>(data_source_)) {
-        std::string error;
-        total_records_ = sql->total_count(&error);
-        level_counts_ = sql->total_level_counts(&error);
-    } else if (auto memory = std::dynamic_pointer_cast<logmanager::MemoryLogSource>(data_source_)) {
-        total_records_ = memory->records().size();
-        level_counts_.fill(0);
-        for (const auto& record : memory->records()) ++level_counts_[static_cast<std::size_t>(record.level)];
-    }
-    std::array<qulonglong, 6> counts{};
-    for (std::size_t i=0;i<counts.size();++i) counts[i]=level_counts_[i];
-    statistics_->setText(
-        QStringLiteral("总行数 %1 | 当前 %2 | TRACE %3 DEBUG %4 INFO %5 WARN %6 ERROR %7 FATAL %8")
-            .arg(static_cast<qulonglong>(total_records_))
-            .arg(static_cast<qulonglong>(data_source_ ? data_source_->filtered_count() : filtered.size()))
-            .arg(counts[0]).arg(counts[1]).arg(counts[2]).arg(counts[3]).arg(counts[4]).arg(counts[5]) +
-            QStringLiteral(" | 解析错误 %1").arg(static_cast<qulonglong>(parse_error_count_)));
+    updateStatistics();
 }
 
