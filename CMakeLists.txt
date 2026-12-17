@@ -54,6 +54,8 @@ add_executable(LogManager
     ui/main_window.h
     ui/log_table_model.cpp
     ui/log_table_model.h
+    ui/trace_waterfall_widget.cpp
+    ui/trace_waterfall_widget.h
     src/core/log_reader.cpp
     src/core/log_data_source.cpp
     src/core/encoding.cpp
@@ -71,6 +73,8 @@ add_executable(LogManager
     src/storage/log_storage.cpp
     src/storage/log_archive.cpp
     src/storage/sql_log_source.cpp
+    src/analysis/trace_geometry.cpp
+    include/analysis/trace_geometry.h
 )
 target_include_directories(LogManager PRIVATE include ui)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
@@ -226,3 +230,24 @@ add_executable(directory_monitor_tests
 target_include_directories(directory_monitor_tests PRIVATE include)
 target_link_libraries(directory_monitor_tests PRIVATE GTest::gtest_main Qt6::Core Threads::Threads unofficial::sqlite3::sqlite3)
 add_test(NAME directory_monitor_tests COMMAND directory_monitor_tests)
+
+add_executable(trace_geometry_tests
+    tests/trace_geometry_tests.cpp
+    src/analysis/trace_geometry.cpp
+)
+target_include_directories(trace_geometry_tests PRIVATE include)
+target_link_libraries(trace_geometry_tests PRIVATE GTest::gtest_main)
+add_test(NAME trace_geometry_tests COMMAND trace_geometry_tests)
+
+add_executable(trace_waterfall_widget_tests
+    tests/trace_waterfall_widget_tests.cpp
+    ui/trace_waterfall_widget.cpp
+    ui/trace_waterfall_widget.h
+    src/analysis/trace_geometry.cpp
+)
+target_include_directories(trace_waterfall_widget_tests PRIVATE include ui)
+target_link_libraries(trace_waterfall_widget_tests PRIVATE GTest::gtest_main Qt6::Widgets)
+add_test(NAME trace_waterfall_widget_tests COMMAND trace_waterfall_widget_tests)
+set_tests_properties(trace_waterfall_widget_tests PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)

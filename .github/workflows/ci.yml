@@ -111,7 +111,8 @@ jobs:
           cmake --build build-asan --parallel 2 --target
           parser_tests logger_tests logger_thread_tests parser_format_tests
           reader_multi_tests parser_regex_tests storage_tests tailer_tests
-          monitor_tests directory_monitor_tests
+          monitor_tests directory_monitor_tests trace_geometry_tests
+          trace_waterfall_widget_tests
 
       - name: Run AddressSanitizer tests
         env:

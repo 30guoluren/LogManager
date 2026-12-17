@@ -4,6 +4,7 @@
 #include "core/encoding.h"
 #include "core/file_tailer.h"
 #include "log_table_model.h"
+#include "trace_waterfall_widget.h"
 #include "parser/log_filter.h"
 #include "parser/log_format.h"
 #include "storage/sql_log_source.h"
@@ -16,6 +17,8 @@
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QPainter>
+#include <QPixmap>
+#include <QAbstractScrollArea>
 #include <QTimer>
 #include <QDateTime>
 #include <QCloseEvent>
@@ -320,12 +323,44 @@ void MainWindow::checkAlerts() {
 bool MainWindow::runTraceSmoke() {
     auto sql = std::make_shared<logmanager::SqlLogSource>();
     const auto path = (std::filesystem::temp_directory_path() / "logmanager-trace-smoke.db").string();
-    std::vector<logmanager::LogRecord> rows{{"2026-01-01 00:00:00", logmanager::Level::info, "Smoke", "message", {}, "smoke.log", "smoke-trace"}};
+    // Multiple events across a real time span so the trace waterfall has
+    // bars with distinct start/end geometry to paint (a single-row trace
+    // would only exercise the point-event fallback path).
+    std::vector<logmanager::LogRecord> rows{
+        {"2026-01-01 00:00:00", logmanager::Level::info, "Smoke", "step one", {}, "smoke.log", "smoke-trace"},
+        {"2026-01-01 00:00:05", logmanager::Level::warn, "Smoke", "step two", {}, "smoke.log", "smoke-trace"},
+        {"2026-01-01 00:00:40", logmanager::Level::error, "Smoke", "step three", {}, "smoke.log", "smoke-trace"}};
     if (!sql->init(path, rows).empty()) return false;
     data_source_ = sql; model_->setDataSource(data_source_);
     table_->selectRow(0); selected_trace_id_ = "smoke-trace";
     QTimer::singleShot(0, this, [this] { showTrace(); });
-    QTimer::singleShot(100, this, [this] { for (auto* child : findChildren<QDialog*>()) if (child->isVisible()) child->accept(); });
+    QTimer::singleShot(100, this, [this] {
+        trace_smoke_render_ok_ = false;
+        logmanager::TraceWaterfallWidget* waterfall = nullptr;
+        for (auto* child : findChildren<QAbstractScrollArea*>()) {
+            waterfall = dynamic_cast<logmanager::TraceWaterfallWidget*>(child);
+            if (waterfall) break;
+        }
+        if (waterfall) {
+            QPixmap pixmap(waterfall->size());
+            if (!pixmap.isNull()) {
+                pixmap.fill(Qt::transparent);
+                waterfall->render(&pixmap);
+                const auto image = pixmap.toImage();
+                for (int y = 0; y < image.height() && !trace_smoke_render_ok_; ++y) {
+                    for (int x = 0; x < image.width(); ++x) {
+                        const auto pixel = image.pixelColor(x, y);
+                        if (pixel.alpha() != 0 && pixel != QColor(Qt::white)) {
+                            trace_smoke_render_ok_ = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for (auto* child : findChildren<QDialog*>())
+            if (child->isVisible()) child->accept();
+    });
     return true;
 }
 
@@ -457,6 +492,8 @@ void MainWindow::showTrace() {
     auto* layout = new QVBoxLayout(&dialog);
     layout->addWidget(new QLabel(QStringLiteral("trace_id: %1 | 命中 %2 条 | 涉及 %3 个文件")
         .arg(QString::fromStdString(trace)).arg(total).arg(files), &dialog));
+    auto* waterfall = new logmanager::TraceWaterfallWidget(rows, &dialog);
+    layout->addWidget(waterfall);
     auto* table = new QTableWidget(static_cast<int>(rows.size()), 5, &dialog);
     table->setHorizontalHeaderLabels({QStringLiteral("时间"), QStringLiteral("等级"), QStringLiteral("模块"), QStringLiteral("消息"), QStringLiteral("来源文件")});
     QStringList exported;

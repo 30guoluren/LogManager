@@ -75,7 +75,11 @@ int main(int argc, char* argv[]) {
         window.show();
         QTimer::singleShot(400, &application, &QCoreApplication::quit);
         const auto result = application.exec();
-        std::cout << "trace-smoke: dialog opened and closed under current Qt platform\n";
+        if (!window.traceSmokeRenderOk()) {
+            std::cerr << "trace-smoke: waterfall rendered blank or was not found\n";
+            return 1;
+        }
+        std::cout << "trace-smoke: waterfall rendered and dialog closed under current Qt platform\n";
         return result;
     }
     if (argc == 4 && std::string(argv[1]) == "--selftest" && std::string(argv[2]) == "--perf") {

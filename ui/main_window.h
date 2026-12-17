@@ -34,6 +34,7 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
     bool runTraceSmoke();
+    bool traceSmokeRenderOk() const { return trace_smoke_render_ok_; }
 
 private slots:
     void openFile();
@@ -90,6 +91,7 @@ private:
     bool follow_bottom_ = true;
     std::size_t paused_new_rows_ = 0;
     QString file_state_notice_;
+    bool trace_smoke_render_ok_ = false;
 };
 
 #endif  // LOGMANAGER_UI_MAIN_WINDOW_H
