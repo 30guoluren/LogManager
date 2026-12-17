@@ -334,3 +334,13 @@ trace 数据通路已贯通：`LogRecord.trace_id` + `extract_trace_ids()`（消
 | 100 万行 | 11,141 ms | 31 ms | 100 |
 
 单 trace 关联查询目标 <1s，实测 31 ms 达标；1M 导入 11.1s 略高于 v1.0 的 6.3s（trace_id 列 + FTS 重建多列的开销），可接受，后续可用导入期挂起 trace 索引优化。
+
+## v2.0 收尾（④ 文档/截图/tag，2026-12-17）
+
+- ① 目录监控（f949ea0..22a3fcb）、②1 trace 数据通路（b6695f6/24bdd24/f0dcb77）、②2 trace 聚合 UI（cc94f33）、③ 趋势图 + 托盘告警（b8d565a..e8ac2a3）全部完成。
+- CI 修复链：`ec0a1c1`（localtime_s→localtime_r POSIX 分支）、`2d695ca`（gen_logs --recent 的 time_t 转换，g++ 15 严格模式），Linux 全绿。
+- 运行时修复：`024a53b` MinGW 运行时 DLL 部署（exe 目录优先搜索，修 C:\mingw64 15.2 libstdc++ 抢占导致的 0xC0000005）；`4a9fe8f` 监控追加增量插入 + 统计 250ms 合并刷新（解决选中不更新"当前 N 条"与实时卡顿）。
+- 演示/截图：`gen_logs --recent`（b86bb01）+ `scripts/demo_features.ps1`；docs/screenshots/ 新增 trace-view / trend / tray-alert 三张，README 已挂接。
+- README 更新至 v2.0（功能、架构、无头入口、trace 基线、10/10 测试、CI 目标列表、已知问题含 1M 导入 11.1s 说明）。
+- 打 `v2.0.0` annotated tag，与 v1.0.0 / v1.1.0 同规范。
+- 遗留（有意不阻塞 tag）：1GB 性能补测（资源受限冻结）、1M 导入挂起 trace 索引优化、目录监控 RDCW 在 Linux 的 6s wait_for_count 用例超时风险（CI 观察）。
