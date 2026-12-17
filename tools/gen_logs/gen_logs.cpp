@@ -35,7 +35,7 @@ std::string make_line(std::size_t index, std::size_t total, bool trace, long lon
         if (second < 10) line += '0';
         line += std::to_string(second);
     } else {
-        const auto secs = now_seconds - static_cast<long long>(total - 1 - index);
+        const time_t secs = static_cast<time_t>(now_seconds - static_cast<long long>(total - 1 - index));
         std::tm stamp{};
 #ifdef _WIN32
         localtime_s(&stamp, &secs);
